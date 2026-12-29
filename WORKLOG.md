@@ -32,3 +32,13 @@
    all 70 approval mutations. This mutation check covers those two files.
 10. Extended refresh checks to ordinary chat. A revoked refresh no longer
     allows an expired session to send a new prompt to the model.
+11. Verified module checksums and formatting, ran go vet and the race-enabled
+    Go suite with disposable PostgreSQL, measured statement coverage across
+    packages and built the static binary and Docker image. Checked non-root
+    startup with missing credentials and networking disabled.
+12. The first cross-repository run caught a Dart string escaping error in the
+    new harness. Fixed it and ran the Go peer against Tentura's production tool
+    registry in a disposable PostgreSQL fixture. The test covered code exchange,
+    token rotation, Field and Request search, Activity, saving and reading a
+    draft, receiving a confirmation challenge, confirmed publication and
+    revocation. The revoked access token received HTTP 401.
