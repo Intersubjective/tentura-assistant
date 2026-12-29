@@ -42,18 +42,45 @@ Unicode whitespace), and oversized arguments are rejected before dispatch.
 
 | Tool | Exact model arguments | Bounds / behavior |
 | --- | --- | --- |
-| `tentura_field_search` | `query` | 1–100 characters |
+| `tentura_field_search` | `query` | 1–100 characters; gate supplies `limit: 5` per section |
 | `tentura_people_context` | `person_ids` | 1–100 IDs, each 1–128 characters |
 | `tentura_person_get` | `person_id` | 1–128 characters |
-| `tentura_request_search` | `query` | 1–100 characters |
-| `tentura_inbox` | none (`{}`) | Gate supplies the fixed server argument `status: "needsMe"` |
+| `tentura_request_search` | `query` | 1–100 characters; gate supplies `limit: 5` |
+| `tentura_inbox` | none (`{}`) | Gate supplies fixed server arguments `status: "needsMe"`, `limit: 5` |
 | `tentura_request_get` | `request_id` | 1–128 characters |
-| `remember` | `content` | 1–4096 characters; returns `Kind: "remember"` immediately |
-| `draft_request` | `title`, `description` | 1–200 / 1–4096 characters; returns `Kind: "draft_request"` immediately |
+| `next_page` | none (`{}`) | Continues only the latest pageable read in this `Ask`, when `has_more` is true |
+| `remember` | `content` | 1–1024 characters; returns `Kind: "remember"` immediately |
+| `draft_request` | `title`, `description` | 3–60 / 1–2048 characters; returns `Kind: "draft_request"` immediately |
 
-Only the first six can reach `read`. Proposals never reach it. Character limits
+Only the six server read names can reach `read`. `next_page` is handled inside
+the agent; pending memory/draft proposals never reach the callback. Character limits
 are JSON Schema code-point limits; the independent total argument byte limit
-below also applies.
+below also applies. Strict OpenAI function schemas use `strict: true`, require
+all properties (including an empty required array for zero-argument tools), and
+use literal `additionalProperties: false`. The validator's internal `not: {}`
+representation is replaced before serialization. A recursive wire-schema test
+rejects unsupported/non-standard keywords, including `not`; local validation
+still enforces the full bounds and Unicode-aware nonblank checks.
+
+### Within-turn pagination
+
+The model may propose `next_page({})` after a search or inbox result with
+`has_more: true`. The agent retains only the **latest read's** server-returned
+`nextCursor`, original query or fixed inbox status, and limit. It forwards that
+opaque cursor verbatim to the same server read name. There is no model-facing
+cursor or limit argument. Callback argument mutation cannot change this state.
+
+Tool messages contain `untrusted_tool_result` plus an agent-owned `has_more`
+boolean. Transport fields `cursor` and `nextCursor` are removed recursively from
+model-visible results, including nested detail pages. Only the top-level
+`nextCursor` from the three pageable reads can enable continuation. Missing/null
+means exhausted; invalid types, blank values, or values over the server's
+512-byte ASCII cursor bound fail with the fixed read error.
+
+Any new read replaces the previous continuation; a detail/context read clears
+it. Calling `next_page` without a continuation is rejected without dispatch.
+State never survives `Ask` or crosses concurrent calls. Additional pages consume
+the existing read/turn budget, with no automatic pagination or retries.
 
 ### Checked server contract
 
@@ -64,12 +91,15 @@ in `packages/server/lib/api/controllers/mcp/`:
   `person_get`, `people_context`, and `request_get` require their respective ID
   arguments. People reads are scoped to the authenticated user's visible map.
   Request reads and search use the authenticated viewer. Request search has a
-  server limit of 100 characters and needs a nonempty search/filter.
+  server query limit of 100 characters and needs a nonempty search/filter.
+  Request search accepts `cursor` and `limit` (1–100), returning `nextCursor`.
 - `mcp_field_reads.dart`: field search requires `query` and uses the authenticated
-  viewer. The agent intentionally omits optional context/pagination arguments.
+  viewer. It accepts `cursor` and `limit` (1–20 per section), returning
+  `nextCursor`. The agent omits optional context and fixes the limit to 5.
 - `mcp_activity_reads.dart`: despite no schema-level required fields, `_inboxRead`
   requires `request_id` alone **or** `status`. The zero-argument model tool is
   therefore adapted to the fixed `needsMe` view, not forwarded as an empty map.
+  Pagination accepts `cursor` and `limit` (1–100), returning `nextCursor`.
 - `mcp_stub_controller.dart`: the server resolves the authenticated principal
   and checks effective scopes before invocation. This package never supplies
   developer-mode `act_as` or adds scopes. Use a least-privilege read grant;
@@ -81,7 +111,7 @@ requested subset, not every optional server capability.
 
 ## Resource limits
 
-- Six model turns and at most five reads per `Ask`. The final turn can answer or
+- Six model turns and at most five reads per `Ask`, including additional pages. The final turn can answer or
   propose, but cannot start a read whose result would exceed the turn budget.
 - One tool call per completion, at most one proposal; proposals return immediately.
 - 45-second overall context and 30-second HTTP timeout. Callbacks must honor ctx.
@@ -105,4 +135,8 @@ They cover multilingual text, bounded untrusted context, all six reads and their
 arguments, proposal-only behavior, injected search output followed by forbidden
 or extra-field actions, duplicate keys and Unicode blank arguments, exact step
 budgets, response/read limits, malformed/truncated completions, cancellation,
-redirect rejection, and no retry/error disclosure on upstream failures.
+redirect rejection, and no retry/error disclosure on upstream failures. Pagination
+tests cover later-page answers, opaque cursor forwarding without exposure,
+argument mutation, replacement/exhaustion, per-Ask isolation, invalid cursor
+shapes, and the unchanged turn budget. Proposal limits are tested at Unicode
+code-point boundaries; strict wire schemas are checked recursively.

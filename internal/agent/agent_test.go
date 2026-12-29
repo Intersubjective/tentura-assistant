@@ -66,7 +66,7 @@ func TestConversationAndUntrustedContext(t *testing.T) {
 		if q.Model != "local-model" || q.Parallel || q.MaxTokens <= 0 {
 			t.Errorf("missing bounded configuration: %+v", q)
 		}
-		if len(q.Tools) != 8 {
+		if len(q.Tools) != 9 {
 			t.Errorf("got %d tools", len(q.Tools))
 		}
 		if len(q.Messages) != 2 || q.Messages[0].Role != "system" || q.Messages[1].Role != "user" {
@@ -92,11 +92,11 @@ func TestReadAllowlistAndToolLoop(t *testing.T) {
 		name, args string
 		want       map[string]any
 	}{
-		{"tentura_field_search", `{"query":"garden"}`, map[string]any{"query": "garden"}},
+		{"tentura_field_search", `{"query":"garden"}`, map[string]any{"query": "garden", "limit": 5}},
 		{"tentura_people_context", `{"person_ids":["p1","p2"]}`, map[string]any{"person_ids": []any{"p1", "p2"}}},
 		{"tentura_person_get", `{"person_id":"p1"}`, map[string]any{"person_id": "p1"}},
-		{"tentura_request_search", `{"query":"garden"}`, map[string]any{"query": "garden"}},
-		{"tentura_inbox", `{}`, map[string]any{"status": "needsMe"}},
+		{"tentura_request_search", `{"query":"garden"}`, map[string]any{"query": "garden", "limit": 5}},
+		{"tentura_inbox", `{}`, map[string]any{"status": "needsMe", "limit": 5}},
 		{"tentura_request_get", `{"request_id":"r1"}`, map[string]any{"request_id": "r1"}},
 	}
 	for _, tc := range cases {
@@ -424,7 +424,7 @@ func TestToolSchemaAndUnicodeBounds(t *testing.T) {
 				t.Errorf("strict schema missing required array: %s", tool.Function.Name)
 			}
 		}
-		for _, name := range []string{"tentura_field_search", "tentura_people_context", "tentura_person_get", "tentura_request_search", "tentura_inbox", "tentura_request_get", "remember", "draft_request"} {
+		for _, name := range []string{"tentura_field_search", "tentura_people_context", "tentura_person_get", "tentura_request_search", "tentura_inbox", "tentura_request_get", "remember", "draft_request", "next_page"} {
 			if !names[name] {
 				t.Error("missing", name)
 			}

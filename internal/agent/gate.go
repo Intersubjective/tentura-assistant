@@ -20,6 +20,7 @@ const (
 	requestSearch
 	inbox
 	requestGet
+	nextPage
 	remember
 	draftRequest
 )
@@ -35,6 +36,7 @@ type decision struct {
 	readName string
 	args     map[string]any
 	proposal *Proposal
+	nextPage bool
 }
 
 type queryArgs struct {
@@ -71,6 +73,8 @@ func newTools() ([]toolSpec, error) {
 		}
 		return &jsonschema.Schema{Type: "object", Properties: props, Required: required, AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}}}
 	}
+	title := text(60)
+	title.MinLength = intPtr(3)
 	specs := []toolSpec{
 		{name: "tentura_field_search", description: "Search visible Field people, Requests and posts.", action: fieldSearch, schema: object(map[string]*jsonschema.Schema{"query": text(100)})},
 		{name: "tentura_people_context", description: "Read the authenticated user's trust signals and shared work for selected people.", action: peopleContext, schema: object(map[string]*jsonschema.Schema{"person_ids": {Type: "array", Items: text(128), MinItems: intPtr(1), MaxItems: intPtr(100)}})},
@@ -78,8 +82,9 @@ func newTools() ([]toolSpec, error) {
 		{name: "tentura_request_search", description: "Search the authenticated user's Requests and drafts by text.", action: requestSearch, schema: object(map[string]*jsonschema.Schema{"query": text(100)})},
 		{name: "tentura_inbox", description: "Read Requests needing the authenticated user's response. No arguments.", action: inbox, schema: object(map[string]*jsonschema.Schema{})},
 		{name: "tentura_request_get", description: "Read a Request the authenticated user is authorized to see.", action: requestGet, schema: object(map[string]*jsonschema.Schema{"request_id": text(128)})},
-		{name: "remember", description: "Propose remembering content explicitly requested by the user. Requires application approval; does not store it.", action: remember, schema: object(map[string]*jsonschema.Schema{"content": text(4096)})},
-		{name: "draft_request", description: "Propose a Request draft requested by the user. Requires application approval; does not publish it.", action: draftRequest, schema: object(map[string]*jsonschema.Schema{"title": text(200), "description": text(4096)})},
+		{name: "next_page", description: "Read the next page of the latest search or inbox read in this turn, only when has_more is true. No arguments.", action: nextPage, schema: object(map[string]*jsonschema.Schema{})},
+		{name: "remember", description: "Propose remembering content explicitly requested by the user. Requires application approval; does not store it.", action: remember, schema: object(map[string]*jsonschema.Schema{"content": text(1024)})},
+		{name: "draft_request", description: "Propose a Request draft requested by the user. Requires application approval; does not publish it.", action: draftRequest, schema: object(map[string]*jsonschema.Schema{"title": title, "description": text(2048)})},
 	}
 	for i := range specs {
 		resolved, err := specs[i].schema.Resolve(nil)
@@ -148,7 +153,7 @@ func (a *Agent) gate(name, args string) (decision, error) {
 		if spec.action == requestSearch {
 			dest = "tentura_request_search"
 		}
-		return decision{readName: dest, args: map[string]any{"query": v.Query}}, nil
+		return decision{readName: dest, args: map[string]any{"query": v.Query, "limit": readPageLimit}}, nil
 	case peopleContext:
 		var v peopleArgs
 		if json.Unmarshal([]byte(args), &v) != nil {
@@ -170,7 +175,9 @@ func (a *Agent) gate(name, args string) (decision, error) {
 	case inbox:
 		// The server's _inboxRead requires request_id OR status, despite no schema
 		// requiredFields. Model-facing inbox() has a fixed, non-model-selectable view.
-		return decision{readName: "tentura_inbox", args: map[string]any{"status": "needsMe"}}, nil
+		return decision{readName: "tentura_inbox", args: map[string]any{"status": "needsMe", "limit": readPageLimit}}, nil
+	case nextPage:
+		return decision{nextPage: true}, nil
 	case remember:
 		var v rememberArgs
 		if json.Unmarshal([]byte(args), &v) != nil {
