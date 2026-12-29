@@ -30,6 +30,11 @@ type config struct {
 	key                                                 []byte
 }
 
+func validOrigin(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && "https://"+u.Host == raw
+}
+
 func load() (config, error) {
 	var c config
 	for name, dst := range map[string]*string{"TELEGRAM_TOKEN": &c.bot, "PUBLIC_ORIGIN": &c.public, "TENTURA_ORIGIN": &c.issuer, "LLM_BASE_URL": &c.base, "LLM_API_KEY": &c.apiKey, "LLM_MODEL": &c.model, "DATABASE_URL": &c.dsn} {
@@ -39,8 +44,7 @@ func load() (config, error) {
 		}
 	}
 	for _, raw := range []string{c.public, c.issuer} {
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || "https://"+u.Host != raw {
+		if !validOrigin(raw) {
 			return c, errors.New("origins must use HTTPS without path or trailing slash")
 		}
 	}
@@ -57,6 +61,7 @@ func load() (config, error) {
 }
 
 // A bounded set of serial queues preserves chat order and applies backpressure.
+
 func workers(ctx context.Context, handle func(context.Context, telegram.Event)) (func(context.Context, telegram.Event), func()) {
 	var queues [8]chan telegram.Event
 	var wg sync.WaitGroup
@@ -73,20 +78,19 @@ func workers(ctx context.Context, handle func(context.Context, telegram.Event)) 
 		})
 	}
 	return func(ctx context.Context, e telegram.Event) {
-		select {
-		case queues[uint64(e.User)%uint64(len(queues))] <- e:
-		case <-ctx.Done():
+			select {
+			case queues[uint64(e.User)%uint64(len(queues))] <- e:
+			case <-ctx.Done():
+			}
+		}, func() {
+			for _, q := range queues {
+				close(q)
+			}
+			wg.Wait()
 		}
-	}, func() {
-		for _, q := range queues {
-			close(q)
-		}
-		wg.Wait()
-	}
 }
-func run(parent context.Context, c config) error {
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
+
+func run(ctx context.Context, c config) error {
 	api, err := tentura.New(c.issuer, c.public+app.ClientPath, c.public+app.CallbackPath)
 	if err != nil {
 		return err
@@ -113,6 +117,16 @@ func run(parent context.Context, c config) error {
 	if err != nil {
 		return errors.New("cannot bind LISTEN_ADDR")
 	}
+	return serve(ctx, listener, a, bot)
+}
+
+type poller interface {
+	Run(context.Context, func(context.Context, telegram.Event))
+}
+
+func serve(parent context.Context, listener net.Listener, a *app.App, bot poller) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
 	srv := &http.Server{Handler: a.HTTP(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 	stopped := make(chan error, 1)
 	go func() { stopped <- srv.Serve(listener); cancel() }()
@@ -126,14 +140,19 @@ func run(parent context.Context, c config) error {
 	}
 	return nil
 }
-func main() {
+
+func start() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	c, err := load()
-	if err == nil {
-		err = run(ctx, c)
-	}
 	if err != nil {
+		return err
+	}
+	return run(ctx, c)
+}
+
+func main() {
+	if err := start(); err != nil {
 		slog.Error("startup failed", "reason", err)
 		os.Exit(1)
 	}

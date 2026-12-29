@@ -76,17 +76,7 @@ func (a *App) Handle(parent context.Context, e telegram.Event) {
 	}
 	if err == nil {
 		err = a.db.WithLock(ctx, e.User, func() error {
-			b, v, err := a.db.Load(ctx, e.User)
-			if err != nil {
-				return err
-			}
-			t := &turn{App: a, ctx: ctx, user: e.User, version: v}
-			if len(b) > 0 {
-				if err = json.Unmarshal(b, &t.state); err != nil {
-					return err
-				}
-			}
-			return t.handle(e)
+			return a.process(ctx, e)
 		})
 	}
 	if err != nil {
@@ -101,6 +91,7 @@ func (a *App) Handle(parent context.Context, e telegram.Event) {
 		_ = a.bot.Send(notify, e.User, msg, nil)
 	}
 }
+
 func (t *turn) save() error {
 	b, err := json.Marshal(t.state)
 	if err != nil {
@@ -112,6 +103,7 @@ func (t *turn) save() error {
 	t.version++
 	return nil
 }
+
 func (t *turn) say(msg string, buttons ...telegram.Button) error {
 	return t.bot.Send(t.ctx, t.user, msg, buttons)
 }
@@ -137,6 +129,13 @@ func (t *turn) handle(e telegram.Event) error {
 		return t.finish(strings.TrimSpace(text[7:]))
 	case text == "/start" || text == "/connect" || t.Token.Access == "":
 		return t.start()
+	default:
+		return t.command(text)
+	}
+}
+
+func (t *turn) command(text string) error {
+	switch {
 	case text == "/memory":
 		if len(t.Memories) == 0 {
 			return t.say("No saved memories.")
@@ -165,6 +164,7 @@ func (t *turn) clear() error {
 	}
 	return t.say(fmt.Sprintf("Chat context cleared. Saved facts remaining: %d.", len(t.Memories)))
 }
+
 func (t *turn) forget(s string) error {
 	if s == "all" {
 		t.Memories = nil
@@ -177,6 +177,7 @@ func (t *turn) forget(s string) error {
 	t.Memories = append(t.Memories[:n-1], t.Memories[n:]...)
 	return t.clear()
 }
+
 func (t *turn) ask(text string) error {
 	if time.Since(t.Window) >= time.Hour {
 		t.Window = time.Now()
@@ -207,34 +208,51 @@ func (t *turn) ask(text string) error {
 	return t.say(reply.Text)
 }
 
-func (t *turn) refresh() error {
-	tok, err := t.api.Refresh(t.ctx, t.Token.Refresh)
+func (t *turn) refresh(ctx context.Context) error {
+	tok, err := t.api.Refresh(ctx, t.Token.Refresh)
 	if err != nil {
 		return err
 	}
 	t.Token = tok
 	return t.save()
 }
-func (t *turn) call(name string, args map[string]any) (json.RawMessage, error) {
+
+func (t *turn) call(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {
 	if time.Until(t.Token.Expires) < time.Minute {
-		if err := t.refresh(); err != nil {
+		if err := t.refresh(ctx); err != nil {
 			return nil, err
 		}
 	}
-	return t.api.Call(t.ctx, t.Token.Access, name, args)
+	return t.api.Call(ctx, t.Token.Access, name, args)
 }
-func (t *turn) read(_ context.Context, name string, args map[string]any) (json.RawMessage, error) {
+
+func (t *turn) read(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {
+
 	switch name {
 	case "tentura_field_search", "tentura_people_context", "tentura_person_get", "tentura_request_search", "tentura_inbox", "tentura_request_get":
 	default:
 		return nil, errors.New("operation outside read grant")
 	}
-	b, err := t.call(name, args)
+	b, err := t.call(ctx, name, args)
 	if !errors.Is(err, tentura.ErrUnauthorized) {
 		return b, err
 	}
-	if err = t.refresh(); err != nil {
+	if err = t.refresh(ctx); err != nil {
 		return nil, err
 	}
-	return t.call(name, args)
+	return t.call(ctx, name, args)
+}
+
+func (a *App) process(ctx context.Context, e telegram.Event) error {
+	b, v, err := a.db.Load(ctx, e.User)
+	if err != nil {
+		return err
+	}
+	t := &turn{App: a, ctx: ctx, user: e.User, version: v}
+	if len(b) > 0 {
+		if err = json.Unmarshal(b, &t.state); err != nil {
+			return err
+		}
+	}
+	return t.handle(e)
 }

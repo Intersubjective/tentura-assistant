@@ -18,6 +18,7 @@ func (t *turn) start() error {
 	}
 	return t.say("Link Tentura to chat and find people. Telegram receives your messages. Your messages, saved memories and relevant Tentura results may be shared with the configured AI provider. Only continue if you agree. Return here from the browser to finish.", telegram.Button{Label: "Connect Tentura", URL: t.api.Authorize(s, v)})
 }
+
 func (t *turn) finish(n string) error {
 	if t.Token.Access != "" {
 		return t.say(help)
@@ -37,6 +38,7 @@ func (t *turn) finish(n string) error {
 	}
 	return t.say("Tentura connected.\n" + help)
 }
+
 func (t *turn) disconnect() error {
 	t.links.Cancel(t.user)
 	tok := t.Token.Refresh

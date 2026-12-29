@@ -30,6 +30,7 @@ type fake struct {
 }
 
 func (f *fake) Load(_ context.Context, u int64) ([]byte, int64, error) { return f.data[u], 0, nil }
+
 func (f *fake) Save(_ context.Context, u, v int64, b []byte) error {
 	if f.failSave {
 		return errors.New("db")
@@ -37,6 +38,7 @@ func (f *fake) Save(_ context.Context, u, v int64, b []byte) error {
 	f.data[u] = b
 	return nil
 }
+
 func (f *fake) Claim(_ context.Context, id int64) (bool, error) {
 	if f.claimed[id] {
 		return false, nil
@@ -44,15 +46,19 @@ func (f *fake) Claim(_ context.Context, id int64) (bool, error) {
 	f.claimed[id] = true
 	return true, nil
 }
+
 func (f *fake) WithLock(_ context.Context, u int64, fn func() error) error { return fn() }
+
 func (f *fake) Send(_ context.Context, u int64, text string, b []telegram.Button) error {
 	f.text = text
 	f.buttons = b
 	return nil
 }
+
 func (f *fake) Authorize(state, v string) string {
 	return "https://t.example/oauth/authorize?state=" + state
 }
+
 func (f *fake) Exchange(_ context.Context, c, v string) (tentura.Token, error) {
 	f.exchanges++
 	if c != "secret" || len(v) < 43 {
@@ -60,6 +66,7 @@ func (f *fake) Exchange(_ context.Context, c, v string) (tentura.Token, error) {
 	}
 	return tentura.Token{Access: "A", Refresh: "R", Expires: time.Now().Add(time.Hour)}, nil
 }
+
 func (f *fake) Refresh(_ context.Context, r string) (tentura.Token, error) {
 	f.refreshes++
 	if r != "R" {
@@ -67,7 +74,9 @@ func (f *fake) Refresh(_ context.Context, r string) (tentura.Token, error) {
 	}
 	return tentura.Token{Access: "B", Refresh: "R2", Expires: time.Now().Add(time.Hour)}, nil
 }
+
 func (f *fake) Revoke(_ context.Context, r string) error { f.revokes++; return nil }
+
 func (f *fake) Call(_ context.Context, a, tool string, args map[string]any) (json.RawMessage, error) {
 	f.calls = append(f.calls, tool)
 	switch tool {
@@ -91,7 +100,7 @@ func (f *fake) Call(_ context.Context, a, tool string, args map[string]any) (jso
 			break
 		}
 		if args["confirm"] == nil {
-			return json.RawMessage(`{"code":"confirmation_required","operation_id":"server-id","summary":"Publish this Request"}`), nil
+			return json.RawMessage(`{"code":"confirmation_required","operation_id":"server-id","summary":"The outward text contains a stored contact detail. Confirm publication."}`), nil
 		}
 		if args["operation_id"] == "server-id" && args["confirm"] == true {
 			return json.RawMessage(`{"request_id":"B123"}`), nil
@@ -99,6 +108,7 @@ func (f *fake) Call(_ context.Context, a, tool string, args map[string]any) (jso
 	}
 	return nil, errors.New("unexpected call")
 }
+
 func (f *fake) Ask(ctx context.Context, h []agent.Message, m []string, input string, read func(context.Context, string, map[string]any) (json.RawMessage, error)) (agent.Reply, error) {
 	f.asks++
 	switch input {
@@ -112,10 +122,12 @@ func (f *fake) Ask(ctx context.Context, h []agent.Message, m []string, input str
 	}
 	return agent.Reply{Text: fmt.Sprint(len(h), m)}, nil
 }
+
 func setup() (*App, *fake) {
 	f := &fake{data: map[int64][]byte{}, claimed: map[int64]bool{}}
 	return New(f, f, f, f, "https://a.example", "https://t.example", "my_bot"), f
 }
+
 func (f *fake) send(a *App, u int64, text string) {
 	f.id++
 	e := telegram.Event{ID: f.id, User: u, Text: text}
@@ -127,6 +139,7 @@ func (f *fake) send(a *App, u int64, text string) {
 	f.text = ""
 	a.Handle(context.Background(), e)
 }
+
 func (f *fake) button(t *testing.T) string {
 	t.Helper()
 	if len(f.buttons) == 0 || f.buttons[0].Data == "" {
@@ -134,6 +147,7 @@ func (f *fake) button(t *testing.T) string {
 	}
 	return "#" + f.buttons[0].Data
 }
+
 func (f *fake) connect(t *testing.T, a *App, u int64) {
 	t.Helper()
 	f.send(a, u, "/start")
@@ -165,6 +179,7 @@ func (f *fake) connect(t *testing.T, a *App, u int64) {
 		t.Fatal("exchange failed", f.text)
 	}
 }
+
 func TestConnectionIsolationMemoryAndDisconnect(t *testing.T) {
 	a, f := setup()
 	f.send(a, 1, "hello")
@@ -205,6 +220,7 @@ func TestConnectionIsolationMemoryAndDisconnect(t *testing.T) {
 		t.Fatal("still connected")
 	}
 }
+
 func TestRefreshAndReplay(t *testing.T) {
 	a, f := setup()
 	f.connect(t, a, 1)
@@ -218,6 +234,7 @@ func TestRefreshAndReplay(t *testing.T) {
 		t.Fatal("duplicate")
 	}
 }
+
 func TestTwoDistinctPublicationApprovals(t *testing.T) {
 	a, f := setup()
 	f.connect(t, a, 1)
@@ -244,6 +261,7 @@ func TestTwoDistinctPublicationApprovals(t *testing.T) {
 		t.Fatal(f.calls)
 	}
 }
+
 func TestChangedDraftAndFailedPersistenceBlockWrites(t *testing.T) {
 	a, f := setup()
 	f.connect(t, a, 1)
@@ -260,5 +278,66 @@ func TestChangedDraftAndFailedPersistenceBlockWrites(t *testing.T) {
 	f.send(a, 1, f.button(t))
 	if strings.Contains(fmt.Sprint(f.calls), "publish") {
 		t.Fatal(f.calls)
+	}
+}
+
+func TestPublishIsExplicitAboutCurrentVersionAndServerWarnings(t *testing.T) {
+	a, f := setup()
+	f.connect(t, a, 1)
+	f.send(a, 1, "draft")
+	f.send(a, 1, f.button(t))
+	if !strings.Contains(f.text, "B123") || !strings.Contains(f.text, "current version") {
+		t.Errorf("unclear binding: %s", f.text)
+	}
+	f.send(a, 1, f.button(t))
+	if !strings.Contains(f.text, "stored contact detail") {
+		t.Errorf("missing reason: %s", f.text)
+	}
+	yes := f.button(t)
+	f.send(a, 1, strings.Replace(yes, "yes:", "no:", 1))
+	f.send(a, 1, yes)
+	if strings.Count(fmt.Sprint(f.calls), "publish") != 1 {
+		t.Fatal(f.calls)
+	}
+}
+
+func TestMemoryControlsAndExpiry(t *testing.T) {
+	a, f := setup()
+	f.connect(t, a, 1)
+	for _, cmd := range []string{"/help", "/memory", "/clear", "/forget all", "/forget 0", "/unknown", "/connect"} {
+		f.send(a, 1, cmd)
+		if f.text == "" || f.asks > 0 {
+			t.Fatal(cmd)
+		}
+	}
+	f.send(a, 1, "store")
+	ok := f.button(t)
+	var s state
+	if err := json.Unmarshal(f.data[1], &s); err != nil {
+		t.Fatal(err)
+	}
+	s.Pending.Expires = time.Now().Add(-time.Minute)
+	f.data[1], _ = json.Marshal(s)
+	f.send(a, 1, ok)
+	f.send(a, 1, "/memory")
+	if strings.Contains(f.text, "Portugal") {
+		t.Fatal("expired")
+	}
+	f.send(a, 1, "store")
+	f.send(a, 1, f.button(t))
+	f.send(a, 1, "/forget all")
+	f.send(a, 1, "/memory")
+	if strings.Contains(f.text, "Portugal") {
+		t.Fatal("retained")
+	}
+}
+
+func TestOAuthDocument(t *testing.T) {
+	a, _ := setup()
+	w := httptest.NewRecorder()
+	a.HTTP().ServeHTTP(w, httptest.NewRequest("GET", ClientPath, nil))
+	var m map[string]any
+	if json.Unmarshal(w.Body.Bytes(), &m) != nil || m["client_id"] != "https://a.example/oauth/client.json" || m["token_endpoint_auth_method"] != "none" || fmt.Sprint(m["redirect_uris"]) != "[https://a.example/oauth/callback]" {
+		t.Fatal(w.Body)
 	}
 }

@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"github.com/Intersubjective/tentura-assistant/internal/app"
+	"net"
+	"net/http"
 	"testing"
 	"time"
 
@@ -53,3 +56,49 @@ func TestIndependentChatsStayOrdered(t *testing.T) {
 		t.Fatal("wrong order")
 	}
 }
+
+func TestStartupRejectsInvalidSettingsWithoutDialing(t *testing.T) {
+	c := config{issuer: "https://tentura.test", public: "https://assistant.test", base: "https://llm.test/v1", apiKey: "example", model: "m"}
+	for _, bad := range []config{{}, {issuer: c.issuer, public: c.public}, c} {
+		if err := run(t.Context(), bad); err == nil {
+			t.Fatal("bad settings accepted")
+		}
+	}
+}
+
+func TestServeHealthAndStop(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	b := new(localBot)
+	a := app.New(nil, b, nil, nil, "https://a.example", "https://t.example", "test_bot")
+	result := make(chan error, 1)
+	go func() { result <- serve(ctx, listener, a, b) }()
+	client := &http.Client{Timeout: 2 * time.Second}
+	res, err := client.Get("http://" + listener.Addr().String() + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatal(res.Status)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown timeout")
+	}
+}
+
+type localBot struct{}
+
+func (*localBot) Run(ctx context.Context, _ func(context.Context, telegram.Event)) { <-ctx.Done() }
+func (*localBot) Send(context.Context, int64, string, []telegram.Button) error     { return nil }
