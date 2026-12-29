@@ -1,0 +1,77 @@
+package app
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/Intersubjective/tentura-assistant/internal/agent"
+	"github.com/Intersubjective/tentura-assistant/internal/store"
+	"github.com/Intersubjective/tentura-assistant/internal/testdb"
+)
+
+// Exercise the actual HTTP model client and persisted approval across a restart.
+// Telegram and Tentura credentials stay entirely local to this test.
+func TestApprovalSurvivesRestartWithoutCrossingAccounts(t *testing.T) {
+	_, dsn, _ := testdb.Database(t)
+	key := make([]byte, 32)
+	rand.Read(key)
+	_, f := setup()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Messages []struct{ Content string } }
+		if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Messages) < 2 {
+			t.Error("bad request")
+			return
+		}
+		text := in.Messages[1].Content
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(text, "please remember") {
+			fmt.Fprint(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":"remember","arguments":"{\"content\":\"Portugal\"}"}}]}}]}`)
+			return
+		}
+		reply := "unknown"
+		if strings.Contains(text, "Portugal") {
+			reply = "Portugal"
+		}
+		fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":%q}}]}`, reply)
+	}))
+	defer server.Close()
+	model, err := agent.New(server.URL+"/v1", "test", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func() (*App, *store.Store) {
+		db, err := store.Open(t.Context(), dsn, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return New(db, f, f, model, "https://a.example", "https://t.example", "my_bot"), db
+	}
+	a, db := start()
+	f.connect(t, a, 1)
+	f.connect(t, a, 2)
+	f.send(a, 1, "please remember")
+	yes := f.button(t)
+	db.Close()
+	a, db = start()
+	defer db.Close()
+	f.send(a, 2, yes)
+	f.send(a, 2, "where")
+	if f.text != "unknown" {
+		t.Fatal("crossed accounts", f.text)
+	}
+	f.send(a, 1, yes)
+	f.send(a, 1, "where")
+	if f.text != "Portugal" {
+		t.Fatal("lost memory", f.text)
+	}
+	f.send(a, 1, "/forget all")
+	f.send(a, 1, "where")
+	if f.text != "unknown" {
+		t.Fatal("forget left residue", f.text)
+	}
+}

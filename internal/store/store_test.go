@@ -3,63 +3,18 @@ package store
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
+
 	"errors"
-	"fmt"
-	"net/url"
-	"os"
+
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/Intersubjective/tentura-assistant/internal/testdb"
 )
 
 var testKey = bytes.Repeat([]byte{0x42}, 32)
-
-func database(t *testing.T) (context.Context, string, *pgx.Conn) {
-	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL is not set")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	t.Cleanup(cancel)
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var id [8]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		t.Fatal(err)
-	}
-	schema := fmt.Sprintf("store_test_%x", id)
-	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_, err := conn.Exec(cleanup, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE")
-		if err != nil {
-			t.Error(err)
-		}
-		_ = conn.Close(cleanup)
-	})
-	if _, err := conn.Exec(ctx, "SET search_path TO "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	q.Set("pool_max_conns", "1")
-	u.RawQuery = q.Encode()
-	return ctx, u.String(), conn
-}
 
 func openStore(t *testing.T, ctx context.Context, dsn string, key []byte) *Store {
 	t.Helper()
@@ -80,7 +35,7 @@ func TestKeyValidation(t *testing.T) {
 }
 
 func TestLoadSaveAndReopen(t *testing.T) {
-	ctx, dsn, _ := database(t)
+	ctx, dsn, _ := testdb.Database(t)
 	s := openStore(t, ctx, dsn, testKey)
 	data, version, err := s.Load(ctx, 10)
 	if err != nil || data != nil || version != 0 {
@@ -117,7 +72,7 @@ func TestLoadSaveAndReopen(t *testing.T) {
 }
 
 func TestConcurrentCAS(t *testing.T) {
-	ctx, dsn, _ := database(t)
+	ctx, dsn, _ := testdb.Database(t)
 	s := openStore(t, ctx, dsn, testKey)
 	other := openStore(t, ctx, dsn, testKey)
 	for _, version := range []int64{0, 1} {
@@ -147,7 +102,7 @@ func TestConcurrentCAS(t *testing.T) {
 }
 
 func TestEncryptionIntegrity(t *testing.T) {
-	ctx, dsn, db := database(t)
+	ctx, dsn, db := testdb.Database(t)
 	key := append([]byte(nil), testKey...)
 	s := openStore(t, ctx, dsn, key)
 	key[0] ^= 0xff // Open must not retain mutable caller key material.
@@ -198,7 +153,7 @@ func TestEncryptionIntegrity(t *testing.T) {
 }
 
 func TestClaimConcurrentAndExpiry(t *testing.T) {
-	ctx, dsn, db := database(t)
+	ctx, dsn, db := testdb.Database(t)
 	s := openStore(t, ctx, dsn, testKey)
 	other := openStore(t, ctx, dsn, testKey)
 	var wins atomic.Int32
@@ -247,7 +202,7 @@ func TestClaimConcurrentAndExpiry(t *testing.T) {
 }
 
 func TestLocksAndPoolAvailability(t *testing.T) {
-	ctx, dsn, _ := database(t)
+	ctx, dsn, _ := testdb.Database(t)
 	s := openStore(t, ctx, dsn, testKey)
 	other := openStore(t, ctx, dsn, testKey)
 	entered := make(chan struct{})
@@ -313,7 +268,7 @@ func TestLocksAndPoolAvailability(t *testing.T) {
 }
 
 func TestConcurrentOpen(t *testing.T) {
-	ctx, dsn, _ := database(t)
+	ctx, dsn, _ := testdb.Database(t)
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
@@ -334,7 +289,7 @@ func TestConcurrentOpen(t *testing.T) {
 }
 
 func TestLockSerializesReadModifyWrite(t *testing.T) {
-	ctx, dsn, _ := database(t)
+	ctx, dsn, _ := testdb.Database(t)
 	stores := []*Store{openStore(t, ctx, dsn, testKey), openStore(t, ctx, dsn, testKey)}
 	const workers = 16
 	var wg sync.WaitGroup
@@ -362,7 +317,7 @@ func TestLockSerializesReadModifyWrite(t *testing.T) {
 }
 
 func TestCancellationDoesNotWrite(t *testing.T) {
-	ctx, dsn, _ := database(t)
+	ctx, dsn, _ := testdb.Database(t)
 	s := openStore(t, ctx, dsn, testKey)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
