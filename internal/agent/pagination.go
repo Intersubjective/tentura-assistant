@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -18,6 +19,18 @@ type pageState struct {
 	readName string
 	args     map[string]any
 	cursor   string
+}
+
+// toolEnvelope checks the bounded callback result before decoding or exposing it.
+func toolEnvelope(d decision, result json.RawMessage) ([]byte, *pageState, error) {
+	if len(result) > maxToolBytes || !utf8.Valid(result) || !json.Valid(result) {
+		return nil, nil, errRead
+	}
+	envelope, next, err := readEnvelope(d, result)
+	if err != nil {
+		return nil, nil, errRead
+	}
+	return envelope, next, nil
 }
 
 // readEnvelope hides transport cursors from the model while retaining only the

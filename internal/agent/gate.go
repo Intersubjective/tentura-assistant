@@ -121,13 +121,7 @@ func (a *Agent) gate(name, args string) (decision, error) {
 	if len(args) > maxArgumentBytes || !utf8.ValidString(args) {
 		return decision{}, errTool
 	}
-	var spec *toolSpec
-	for i := range a.tools {
-		if a.tools[i].name == name {
-			spec = &a.tools[i]
-			break
-		}
-	}
+	spec := a.findTool(name)
 	if spec == nil {
 		return decision{}, errTool
 	}
@@ -141,55 +135,69 @@ func (a *Agent) gate(name, args string) (decision, error) {
 			return decision{}, errTool
 		}
 	}
-	// Schema validation is mandatory, then decode to the exact action type. Only
-	// fields from that type are forwarded, not the original untrusted map.
-	switch spec.action {
-	case fieldSearch, requestSearch:
-		var v queryArgs
-		if json.Unmarshal([]byte(args), &v) != nil {
-			return decision{}, errTool
+	// Only exact typed fields, never the untrusted map, reach the callback.
+	return typedDecision(spec.action, args)
+}
+
+func (a *Agent) findTool(name string) *toolSpec {
+	for i := range a.tools {
+		if a.tools[i].name == name {
+			return &a.tools[i]
 		}
-		dest := "tentura_field_search"
-		if spec.action == requestSearch {
-			dest = "tentura_request_search"
-		}
-		return decision{readName: dest, args: map[string]any{"query": v.Query, "limit": readPageLimit}}, nil
-	case peopleContext:
-		var v peopleArgs
-		if json.Unmarshal([]byte(args), &v) != nil {
-			return decision{}, errTool
-		}
-		return decision{readName: "tentura_people_context", args: map[string]any{"person_ids": v.PersonIDs}}, nil
-	case personGet:
-		var v personArgs
-		if json.Unmarshal([]byte(args), &v) != nil {
-			return decision{}, errTool
-		}
-		return decision{readName: "tentura_person_get", args: map[string]any{"person_id": v.PersonID}}, nil
-	case requestGet:
-		var v requestArgs
-		if json.Unmarshal([]byte(args), &v) != nil {
-			return decision{}, errTool
-		}
-		return decision{readName: "tentura_request_get", args: map[string]any{"request_id": v.RequestID}}, nil
-	case inbox:
-		// The server's _inboxRead requires request_id OR status, despite no schema
-		// requiredFields. Model-facing inbox() has a fixed, non-model-selectable view.
-		return decision{readName: "tentura_inbox", args: map[string]any{"status": "needsMe", "limit": readPageLimit}}, nil
+	}
+	return nil
+}
+
+func decodeDecision[T any](args string, build func(T) decision) (decision, error) {
+	var value T
+	if json.Unmarshal([]byte(args), &value) != nil {
+		return decision{}, errTool
+	}
+	return build(value), nil
+}
+
+func typedDecision(kind action, args string) (decision, error) {
+	switch kind {
 	case nextPage:
 		return decision{nextPage: true}, nil
 	case remember:
-		var v rememberArgs
-		if json.Unmarshal([]byte(args), &v) != nil {
-			return decision{}, errTool
-		}
-		return decision{proposal: &Proposal{Kind: "remember", Content: v.Content}}, nil
+		return decodeDecision(args, func(v rememberArgs) decision {
+			return decision{proposal: &Proposal{Kind: "remember", Content: v.Content}}
+		})
 	case draftRequest:
-		var v draftArgs
-		if json.Unmarshal([]byte(args), &v) != nil {
-			return decision{}, errTool
-		}
-		return decision{proposal: &Proposal{Kind: "draft_request", Title: v.Title, Description: v.Description}}, nil
+		return decodeDecision(args, func(v draftArgs) decision {
+			return decision{proposal: &Proposal{Kind: "draft_request", Title: v.Title, Description: v.Description}}
+		})
+	default:
+		return readDecision(kind, args)
+	}
+}
+
+func readDecision(kind action, args string) (decision, error) {
+	switch kind {
+	case fieldSearch, requestSearch:
+		return decodeDecision(args, func(v queryArgs) decision {
+			dest := "tentura_field_search"
+			if kind == requestSearch {
+				dest = "tentura_request_search"
+			}
+			return decision{readName: dest, args: map[string]any{"query": v.Query, "limit": readPageLimit}}
+		})
+	case peopleContext:
+		return decodeDecision(args, func(v peopleArgs) decision {
+			return decision{readName: "tentura_people_context", args: map[string]any{"person_ids": v.PersonIDs}}
+		})
+	case personGet:
+		return decodeDecision(args, func(v personArgs) decision {
+			return decision{readName: "tentura_person_get", args: map[string]any{"person_id": v.PersonID}}
+		})
+	case requestGet:
+		return decodeDecision(args, func(v requestArgs) decision {
+			return decision{readName: "tentura_request_get", args: map[string]any{"request_id": v.RequestID}}
+		})
+	case inbox:
+		// The server requires request_id OR status; the model cannot choose a view.
+		return decision{readName: "tentura_inbox", args: map[string]any{"status": "needsMe", "limit": readPageLimit}}, nil
 	default:
 		return decision{}, errTool
 	}
@@ -206,22 +214,9 @@ func strictObject(raw string) (map[string]any, error) {
 	}
 	obj := make(map[string]any)
 	for d.More() {
-		key, err := d.Token()
-		if err != nil {
-			return nil, errTool
+		if err := decodeMember(d, obj); err != nil {
+			return nil, err
 		}
-		k, ok := key.(string)
-		if !ok {
-			return nil, errTool
-		}
-		if _, exists := obj[k]; exists {
-			return nil, errTool
-		}
-		var value any
-		if d.Decode(&value) != nil {
-			return nil, errTool
-		}
-		obj[k] = value
 	}
 	if _, err := d.Token(); err != nil {
 		return nil, errTool
@@ -230,6 +225,26 @@ func strictObject(raw string) (map[string]any, error) {
 		return nil, errTool
 	}
 	return obj, nil
+}
+
+func decodeMember(d *json.Decoder, obj map[string]any) error {
+	key, err := d.Token()
+	if err != nil {
+		return errTool
+	}
+	k, ok := key.(string)
+	if !ok {
+		return errTool
+	}
+	if _, exists := obj[k]; exists {
+		return errTool
+	}
+	var value any
+	if d.Decode(&value) != nil {
+		return errTool
+	}
+	obj[k] = value
+	return nil
 }
 
 // Schema validation has already limited values to strings and string arrays.
