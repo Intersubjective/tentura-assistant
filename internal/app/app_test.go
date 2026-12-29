@@ -377,3 +377,73 @@ func TestBudgetCannotBeResetWithClear(t *testing.T) {
 		t.Fatal(f.asks, f.text)
 	}
 }
+
+func TestApprovalBoundariesAndReceipts(t *testing.T) {
+	a, f := setup()
+	tr := &turn{App: a, ctx: t.Context(), user: 1}
+	for _, p := range []agent.Proposal{
+		{Kind: "draft_request", Title: "abc", Description: strings.Repeat("x", 2048)},
+		{Kind: "draft_request", Title: strings.Repeat("a", 60), Description: "text"},
+		{Kind: "remember", Content: strings.Repeat("x", 1024)},
+	} {
+		f.buttons = nil
+		if err := tr.offer(p); err != nil || len(f.buttons) != 2 {
+			t.Fatal("boundary rejected", err)
+		}
+	}
+	f.connect(t, a, 2)
+	f.send(a, 2, "store")
+	f.send(a, 2, f.button(t))
+	if !strings.HasPrefix(f.text, "Remembered.") {
+		t.Fatal(f.text)
+	}
+	f.send(a, 2, "draft")
+	f.send(a, 2, strings.Replace(f.button(t), "yes:", "no:", 1))
+	if !strings.HasPrefix(f.text, "Cancelled.") {
+		t.Fatal(f.text)
+	}
+}
+
+type malformedDraft struct{ *fake }
+
+func (m malformedDraft) Call(context.Context, string, string, map[string]any) (json.RawMessage, error) {
+	return json.RawMessage(`{"code":"refused","request_id":"stale"}`), nil
+}
+func TestRefusalsCannotBecomeSuccess(t *testing.T) {
+	a, f := setup()
+	a.api = malformedDraft{f}
+	f.connect(t, a, 1)
+	f.send(a, 1, "draft")
+	f.send(a, 1, f.button(t))
+	if len(f.buttons) != 0 || !strings.Contains(f.text, "did not accept") {
+		t.Fatal(f.text)
+	}
+	tr := &turn{App: a, ctx: t.Context(), user: 1}
+	for _, r := range []writeResult{{Code: "confirmation_required"}, {Code: "refused", ID: "draft"}, {ID: "different"}} {
+		if err := tr.publicationResult(&approval{RequestID: "draft"}, r); err != nil || strings.Contains(f.text, "Published") || len(f.buttons) != 0 {
+			t.Fatal(r, f.text, err)
+		}
+	}
+}
+
+func TestExpiredGrantBeforePlainChat(t *testing.T) {
+	a, f := setup()
+	f.connect(t, a, 1)
+	var s state
+	if err := json.Unmarshal(f.data[1], &s); err != nil {
+		t.Fatal(err)
+	}
+	s.Token.Expires = time.Now().Add(-time.Hour)
+	s.Token.Refresh = "revoked"
+	f.data[1], _ = json.Marshal(s)
+	f.send(a, 1, "hello")
+	if f.asks != 0 || f.refreshes != 1 {
+		t.Fatal("expired session reached model")
+	}
+	s.Token.Refresh = "R"
+	f.data[1], _ = json.Marshal(s)
+	f.send(a, 1, "hello")
+	if f.asks != 1 || f.refreshes != 2 || !strings.Contains(string(f.data[1]), "R2") {
+		t.Fatal("did not persist refreshed session")
+	}
+}

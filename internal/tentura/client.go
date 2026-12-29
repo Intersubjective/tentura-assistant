@@ -219,8 +219,8 @@ func (c *Client) postForm(ctx context.Context, path string, form url.Values) (*h
 		return nil, httpx.SafeError(ctx, errOAuth)
 	}
 	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		if resp.StatusCode == http.StatusUnauthorized {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized || invalidGrant(resp) {
 			return nil, ErrUnauthorized
 		}
 		return nil, errOAuth
@@ -332,4 +332,14 @@ func mcpError(ctx context.Context, err error) error {
 		return ErrUnauthorized
 	}
 	return httpx.SafeError(ctx, errMCP)
+}
+
+func invalidGrant(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, maxTokenBytes)).Decode(&body) == nil && body.Error == "invalid_grant"
 }

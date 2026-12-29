@@ -440,3 +440,14 @@ func TestCancellationDoesNotSend(t *testing.T) {
 		t.Errorf("Call cancellation: %v", err)
 	}
 }
+
+func TestRevokedRefreshIsDistinguishable(t *testing.T) {
+	c, _ := localClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, `{"error":"invalid_grant","error_description":"SECRET"}`)
+	})
+	_, err := c.Refresh(t.Context(), "revoked")
+	if !errors.Is(err, ErrUnauthorized) || strings.Contains(err.Error(), "SECRET") {
+		t.Fatal(err)
+	}
+}

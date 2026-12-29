@@ -84,7 +84,7 @@ func (a *App) Handle(parent context.Context, e telegram.Event) {
 		slog.Warn("chat turn failed")
 		msg := "Could not complete the request. Check Tentura before repeating an action."
 		if errors.Is(err, tentura.ErrUnauthorized) {
-			msg = "Tentura access expired. Use /disconnect and /connect to reconnect."
+			msg = "Tentura access expired. Review /memory first. To reconnect, use /disconnect (erases local chat and memories), then /connect."
 		}
 		notify, stop := context.WithTimeout(parent, 5*time.Second)
 		defer stop()
@@ -184,6 +184,13 @@ func (t *turn) ask(text string) error {
 	if err := t.save(); err != nil {
 		return err
 	}
+	return t.respond(text)
+}
+
+func (t *turn) respond(text string) error {
+	if err := t.ensureAccess(t.ctx); err != nil {
+		return err
+	}
 	reply, err := t.model.Ask(t.ctx, t.History, t.Memories, text, t.read)
 	if err != nil {
 		return err
@@ -211,10 +218,8 @@ func (t *turn) refresh(ctx context.Context) error {
 }
 
 func (t *turn) call(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {
-	if time.Until(t.Token.Expires) < time.Minute {
-		if err := t.refresh(ctx); err != nil {
-			return nil, err
-		}
+	if err := t.ensureAccess(ctx); err != nil {
+		return nil, err
 	}
 	return t.api.Call(ctx, t.Token.Access, name, args)
 }
@@ -259,4 +264,11 @@ func (t *turn) listMemories() error {
 		fmt.Fprintf(&out, "%d. %s\n", i+1, m)
 	}
 	return t.say(out.String())
+}
+
+func (t *turn) ensureAccess(ctx context.Context) error {
+	if time.Until(t.Token.Expires) < time.Minute {
+		return t.refresh(ctx)
+	}
+	return nil
 }
