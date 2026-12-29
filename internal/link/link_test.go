@@ -1,6 +1,7 @@
 package link
 
 import (
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -66,5 +67,40 @@ func TestExpiryCancellationAndReplacement(t *testing.T) {
 		if _, _, ok := p.Take(1, n, now); ok {
 			t.Fatal(op)
 		}
+	}
+}
+
+func TestParallelLoginsAndCallbackLimits(t *testing.T) {
+	var p Pending
+	now := time.Now()
+	state, _ := p.Start(1, now)
+	p.Start(2, now)
+	for _, bad := range []string{"", strings.Repeat("x", 4097)} {
+		if p.Return(state, bad, now) != "" {
+			t.Fatal("invalid code accepted")
+		}
+	}
+	n := p.Return(state, strings.Repeat("x", 4096), now)
+	if n == "" || p.Return(n, "swap", now) != "" {
+		t.Fatal("nonce and state interchangeable or login lost")
+	}
+	if _, _, ok := p.Take(1, n, now); !ok {
+		t.Fatal("another user invalidated transaction")
+	}
+}
+
+func TestPendingCapacityRecoversOnExpiry(t *testing.T) {
+	var p Pending
+	now := time.Now()
+	for u := int64(1); u <= 4096; u++ {
+		if s, _ := p.Start(u, now); s == "" {
+			t.Fatal(u)
+		}
+	}
+	if s, _ := p.Start(4097, now); s != "" {
+		t.Fatal("unbounded pending logins")
+	}
+	if s, _ := p.Start(4097, now.Add(10*time.Minute)); s == "" {
+		t.Fatal("no capacity after expiry")
 	}
 }
