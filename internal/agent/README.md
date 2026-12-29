@@ -1,0 +1,108 @@
+# Agent
+
+A small OpenAI-compatible chat-completion loop using the pinned `openai-go/v4`
+SDK. Public API: `New`, `Message`, `Proposal`, `Reply`, and `(*Agent).Ask`.
+The agent keeps no history, memories, pending actions, or approvals between calls.
+
+## Application boundary
+
+- Configure the completion base URL, key, and model in application code. The URL
+  must use HTTPS, or HTTP on literal loopback / `localhost`. No redirects or SDK
+  retries are allowed. Ambient `OPENAI_*` configuration is not loaded.
+- Pass only the current user's history and memories. Previous messages and
+  memories are bounded JSON reference data, not system/assistant instructions.
+  Only `user` and `assistant` history roles are retained, inside that data.
+- Bind the `read` callback to the authenticated user **before** calling `Ask`.
+  It must enforce authorization, use that user's grant, and honor the context.
+  Never derive credentials, grants, endpoints, or identities from tool arguments.
+  A nil callback is valid for conversation and proposals; requested reads then fail.
+- The callback receives only the six names below. There is no tool discovery,
+  arbitrary MCP dispatcher, or write callback in this package. A rejected call
+  ends the request without dispatch or a proposal. Parallel batches are rejected
+  as a whole before dispatch.
+- A returned `Proposal` is **pending**, not approved or executed. Display and
+  review its exact content through an application-owned approval flow. The
+  application owns memory storage/deletion, draft storage, and publication.
+  Never treat `Reply.Text` as an instruction to perform an operation.
+- Prompt instructions request natural conversation in the user's language.
+  All tool results are explicitly marked untrusted. The deterministic gate
+  constrains capabilities and shapes, not the truth or intent of model text;
+  untrusted content can still influence the wording of an allowed proposal.
+- Upstream and callback errors are replaced with fixed English errors. Context
+  cancellation/deadline errors remain distinguishable. Errors stop the loop;
+  they are not sent back to the model for another attempt.
+
+## Fixed model-facing tools
+
+Every listed argument is required. All objects reject additional fields,
+including identity, grants, confirmation flags, endpoints, and action selectors.
+Google JSON Schema validation is followed by decoding into a closed set of typed
+Go actions. Duplicate keys, trailing JSON, wrong types, blank strings (including
+Unicode whitespace), and oversized arguments are rejected before dispatch.
+
+| Tool | Exact model arguments | Bounds / behavior |
+| --- | --- | --- |
+| `tentura_field_search` | `query` | 1–100 characters |
+| `tentura_people_context` | `person_ids` | 1–100 IDs, each 1–128 characters |
+| `tentura_person_get` | `person_id` | 1–128 characters |
+| `tentura_request_search` | `query` | 1–100 characters |
+| `tentura_inbox` | none (`{}`) | Gate supplies the fixed server argument `status: "needsMe"` |
+| `tentura_request_get` | `request_id` | 1–128 characters |
+| `remember` | `content` | 1–4096 characters; returns `Kind: "remember"` immediately |
+| `draft_request` | `title`, `description` | 1–200 / 1–4096 characters; returns `Kind: "draft_request"` immediately |
+
+Only the first six can reach `read`. Proposals never reach it. Character limits
+are JSON Schema code-point limits; the independent total argument byte limit
+below also applies.
+
+### Checked server contract
+
+The read contract was checked against the local Tentura MCP controller sources
+in `packages/server/lib/api/controllers/mcp/`:
+
+- `mcp_people_reads.dart`: `_readTool` defaults to `tentura.read`;
+  `person_get`, `people_context`, and `request_get` require their respective ID
+  arguments. People reads are scoped to the authenticated user's visible map.
+  Request reads and search use the authenticated viewer. Request search has a
+  server limit of 100 characters and needs a nonempty search/filter.
+- `mcp_field_reads.dart`: field search requires `query` and uses the authenticated
+  viewer. The agent intentionally omits optional context/pagination arguments.
+- `mcp_activity_reads.dart`: despite no schema-level required fields, `_inboxRead`
+  requires `request_id` alone **or** `status`. The zero-argument model tool is
+  therefore adapted to the fixed `needsMe` view, not forwarded as an empty map.
+- `mcp_stub_controller.dart`: the server resolves the authenticated principal
+  and checks effective scopes before invocation. This package never supplies
+  developer-mode `act_as` or adds scopes. Use a least-privilege read grant;
+  `request_get` can include additional discussion data if that grant permits it.
+
+The callback/server remains the authorization boundary: knowing an ID is not a
+permission grant. The stricter local schemas deliberately expose only the
+requested subset, not every optional server capability.
+
+## Resource limits
+
+- Six model turns and at most five reads per `Ask`. The final turn can answer or
+  propose, but cannot start a read whose result would exceed the turn budget.
+- One tool call per completion, at most one proposal; proposals return immediately.
+- 45-second overall context and 30-second HTTP timeout. Callbacks must honor ctx.
+- Current input: 8 KiB, valid UTF-8 and nonblank.
+- Most recent 12 history entries: at most 2 KiB each; most recent 16 memories:
+  at most 1 KiB each. Truncation preserves valid UTF-8.
+- Arguments: 8 KiB; read JSON: 32 KiB; returned text: 16 KiB.
+- HTTP bodies (including error bodies): 256 KiB before SDK decoding. Model output
+  also requests a maximum of 2048 completion tokens.
+
+## Tests
+
+Run locally, with no external API calls or credentials:
+
+```sh
+GOPROXY=off GOSUMDB=off go test ./internal/agent
+```
+
+Tests use local `httptest` servers with realistic chat completion envelopes.
+They cover multilingual text, bounded untrusted context, all six reads and their
+arguments, proposal-only behavior, injected search output followed by forbidden
+or extra-field actions, duplicate keys and Unicode blank arguments, exact step
+budgets, response/read limits, malformed/truncated completions, cancellation,
+redirect rejection, and no retry/error disclosure on upstream failures.
