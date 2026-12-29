@@ -3,6 +3,8 @@
 package agent
 
 import (
+	"github.com/Intersubjective/tentura-assistant/internal/httpx"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -12,7 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
+
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -99,7 +101,7 @@ func endpointURL(raw string) (*url.URL, error) {
 	if err != nil {
 		return nil, errConfig
 	}
-	if !validEndpoint(u) || !validEndpointScheme(u) || !validEndpointPort(u.Port()) {
+	if !validEndpoint(u) || !validEndpointScheme(u) || !httpx.ValidPort(u.Port()) {
 		return nil, errConfig
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/"
@@ -115,14 +117,6 @@ func validEndpointScheme(u *url.URL) bool {
 	ip := net.ParseIP(u.Hostname())
 	loopback := strings.EqualFold(u.Hostname(), "localhost") || ip != nil && ip.IsLoopback()
 	return u.Scheme == "https" || u.Scheme == "http" && loopback
-}
-
-func validEndpointPort(port string) bool {
-	if port == "" {
-		return true
-	}
-	n, err := strconv.Atoi(port)
-	return err == nil && n >= 1 && n <= 65535
 }
 
 func validCredentials(apiKey, model string) bool {
@@ -179,7 +173,7 @@ func (a *Agent) completeTurn(ctx context.Context, messages []openai.ChatCompleti
 		ParallelToolCalls: openai.Bool(false), MaxCompletionTokens: openai.Int(2048),
 	})
 	if err != nil {
-		return openai.ChatCompletionMessage{}, decision{}, contextError(ctx, errUpstream)
+		return openai.ChatCompletionMessage{}, decision{}, httpx.SafeError(ctx, errUpstream)
 	}
 	message, err := completionMessage(completion)
 	if err != nil || len(message.ToolCalls) == 0 {
@@ -227,13 +221,6 @@ func validateToolCall(finish string, message openai.ChatCompletionMessage) error
 	return nil
 }
 
-func contextError(ctx context.Context, fallback error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return fallback
-}
-
 type readFunc = func(context.Context, string, map[string]any) (json.RawMessage, error)
 
 func executeRead(ctx context.Context, step int, d decision, page *pageState, read readFunc) ([]byte, *pageState, error) {
@@ -253,7 +240,7 @@ func executeRead(ctx context.Context, step int, d decision, page *pageState, rea
 	}
 	result, err := read(ctx, d.readName, maps.Clone(d.args))
 	if err != nil {
-		return nil, nil, contextError(ctx, errRead)
+		return nil, nil, httpx.SafeError(ctx, errRead)
 	}
 	return toolEnvelope(d, result)
 }

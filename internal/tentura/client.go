@@ -5,6 +5,8 @@
 package tentura
 
 import (
+	"github.com/Intersubjective/tentura-assistant/internal/httpx"
+
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -15,7 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
+
 	"strings"
 	"time"
 
@@ -108,18 +110,10 @@ func absoluteURL(raw string) (*url.URL, bool) {
 	if err != nil || !u.IsAbs() || u.Opaque != "" || u.Hostname() == "" || u.User != nil || strings.Contains(raw, "#") {
 		return nil, false
 	}
-	if !validPort(u.Port()) {
+	if !httpx.ValidPort(u.Port()) {
 		return nil, false
 	}
 	return u, true
-}
-
-func validPort(port string) bool {
-	if port == "" {
-		return true
-	}
-	n, err := strconv.Atoi(port)
-	return err == nil && n >= 1 && n <= 65535
 }
 
 // Authorize builds the consent URL with S256 PKCE and both required scopes.
@@ -175,7 +169,7 @@ func (c *Client) token(ctx context.Context, form url.Values) (Token, error) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenBytes+1))
 	if err != nil {
-		return Token{}, safeError(ctx, errToken)
+		return Token{}, httpx.SafeError(ctx, errToken)
 	}
 	if len(body) > maxTokenBytes {
 		return Token{}, errToken
@@ -207,7 +201,7 @@ func (c *Client) Revoke(ctx context.Context, token string) error {
 		return err
 	}
 	if err := resp.Body.Close(); err != nil {
-		return safeError(ctx, errOAuth)
+		return httpx.SafeError(ctx, errOAuth)
 	}
 	return nil
 }
@@ -216,13 +210,13 @@ func (c *Client) postForm(ctx context.Context, path string, form url.Values) (*h
 	form.Set("client_id", c.clientID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.origin+path, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, safeError(ctx, errOAuth)
+		return nil, httpx.SafeError(ctx, errOAuth)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, safeError(ctx, errOAuth)
+		return nil, httpx.SafeError(ctx, errOAuth)
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
@@ -337,12 +331,5 @@ func mcpError(ctx context.Context, err error) error {
 	if errors.Is(err, transport.ErrAuthorizationRequired) {
 		return ErrUnauthorized
 	}
-	return safeError(ctx, errMCP)
-}
-
-func safeError(ctx context.Context, fallback error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return fallback
+	return httpx.SafeError(ctx, errMCP)
 }
