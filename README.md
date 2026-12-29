@@ -1,0 +1,114 @@
+# Tentura Assistant
+
+A private Telegram chat for finding people and organizing Requests in Tentura.
+Each Telegram user authorizes their own Tentura account. The assistant uses
+Tentura's public MCP interface and keeps its own small encrypted PostgreSQL store.
+
+Try “Who in my circle has worked with solar panels?”, “What needs my attention?”,
+“Remember that I am building a house in Portugal”, or “Draft a Request for help
+with the roof”. The model is prompted to use your language. Bot controls are in
+English. Only private text chats are supported.
+
+## Run with Docker Compose
+
+You need a dedicated Telegram bot token, a reachable Tentura instance, a Chat
+Completions provider with strict function calling, and a public HTTPS origin
+for this service. Use one bot token and one polling replica per database.
+Remove any existing Telegram webhook before starting polling.
+
+1. Copy `.env.example` to `.env` and restrict it with `chmod 600 .env`.
+   Set the API credentials, model name and origins. Use origins without a
+   trailing slash or path. The model URL includes the API path, usually `/v1`.
+2. Generate `STATE_KEY` with `openssl rand -base64 32` and `POSTGRES_PASSWORD`
+   with `openssl rand -hex 32`. Back up the key separately. Keep both stable.
+3. Route your public HTTPS host to `127.0.0.1:8081`. Serve
+   `/oauth/client.json` and `/oauth/callback` unchanged. Disable query-string
+   logging and caching on the callback at every proxy. The metadata document
+   must be public and fetchable by Tentura.
+4. Run `docker compose up -d --build`. The app migrates its own database at
+   startup. `curl -fsS http://127.0.0.1:8081/healthz` checks HTTP liveness.
+5. Send `/start` to the bot, sign in at Tentura, review the access grant and
+   return to the **same Telegram account** via the browser button. Press
+   Start if prompted. Do not forward the link. Choose confirmation of all
+   outward actions in Tentura for a second approval before publication.
+
+Compose uses a dedicated PostgreSQL volume. For an existing database, run
+the binary with exported variables from the example and `DATABASE_URL`
+instead of `POSTGRES_PASSWORD`. Give the application its own database and
+migration rights. Use TLS for remote databases. `LISTEN_ADDR` defaults to
+`127.0.0.1:8081`. The callback server expects TLS termination at the proxy.
+
+## What gets saved
+
+| Command | Effect |
+|---|---|
+| `/connect` | Start a new connection when disconnected |
+| `/memory` | List up to 16 explicitly approved facts |
+| `/forget N` or `/forget all` | Remove facts and clear recent context and pending approval |
+| `/clear` | Clear recent context and pending approval, keep saved facts |
+| `/disconnect` | Erase local chat, facts and credentials and attempt token revocation |
+| `/help` | Show available controls |
+
+The bot retains up to 16 recent conversation entries. The model receives at
+most 12 clipped entries and 16 facts. Raw tool traces are excluded from history.
+Chat answers may still include quotes or personal information. Telegram and
+the model provider have separate retention policies. Deletion here cannot
+erase their copies, already published content, logs held by third parties or
+old database backups. Review the provider's data policy before inviting users.
+
+## How actions work
+
+- The bot verifies the sender and private chat, deduplicates update IDs for
+  seven days and serializes turns per user. PostgreSQL stores authenticated
+  ciphertext bound to the Telegram ID and state version. Telegram IDs,
+  versions, update IDs and claim times remain visible in the database.
+- OAuth uses a public client metadata document, authorization code with S256
+  PKCE and scopes `tentura.read requests.write`. A one-use browser nonce binds
+  completion to the originating chat. Pending sign-ins expire in ten minutes
+  and are lost on restart. Refresh tokens rotate before reuse.
+- The [model gate](internal/agent/README.md) exposes six read operations and
+  a bounded next-page action. It rejects undeclared fields and unrecognized
+  tools. Search results and memories are untrusted. They can still bias a
+  reply or a proposed action. Inspect content before approving it.
+- A model proposal never directly writes. The application asks before
+  remembering a fact, saving a private Request draft, and publishing that
+  draft. A new question replaces the previous pending action. Only a
+  matching Telegram button works, once, within ten minutes. Server challenges
+  require another button and display the server's reason.
+- Publication targets the **current draft by ID**. The app checks visible
+  title and description again. Tentura's public read returns sanitized text
+  and publication accepts no expected revision. Concurrent edits or changes
+  hidden by sanitization can still be included. If editing elsewhere,
+  cancel and finish in Tentura. Cancelling publication keeps the private draft.
+- A crash or network failure can lose an in-flight turn or its response.
+  A button is consumed before a write. Check Tentura before repeating an
+  uncertain operation. The bot does not retry writes automatically.
+- Each connected chat gets 30 model requests per hour, each with at most six
+  completions. This is a usage guard, not a billing cap. Reconnecting resets
+  it. Set an account spending limit at your provider for a public deployment.
+
+## Development
+
+Use Go 1.27.5 or newer. The first three commands need no API keys.
+
+```sh
+go mod verify
+go vet ./...
+go test -race -count=1 ./...
+go build ./cmd/assistant
+```
+
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL URL with permission to
+create schemas to include the storage and restart tests. Each test drops its
+own schema. CI enables these tests. The ordinary suite uses local HTTP fixtures
+for Telegram, MCP and Chat Completions.
+
+For a real server contract test, keep a configured Tentura checkout at
+`../tentura` with Dart dependencies and its test PostgreSQL running. Run
+`integration/run.sh`. It compiles a Go test peer, queues through Tentura's
+test wrapper and uses a disposable database. The fixture supplies an approved
+test code and client ID. Public DNS, live Telegram, paid completions and the
+browser consent UI are outside this test.
+
+See [transport details](internal/tentura/README.md) and [implementation log](WORKLOG.md).
+Licensed under [Apache-2.0](LICENSE).
