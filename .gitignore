@@ -2,3 +2,5 @@
 .env
 /assistant
 *.out
+.metrics/
+target/

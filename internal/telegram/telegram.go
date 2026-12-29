@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -218,4 +219,13 @@ func splitText(text string) (string, string) {
 		units += width
 	}
 	return text, ""
+}
+
+// Username derives the return-link destination from the authenticated bot.
+func (b *Bot) Username(ctx context.Context) (string, error) {
+	info, err := b.api.GetMe(ctx)
+	if err != nil || !info.IsBot || !regexp.MustCompile("^[A-Za-z0-9_]{5,32}$").MatchString(info.Username) {
+		return "", errors.New("telegram: getMe failed")
+	}
+	return info.Username, nil
 }

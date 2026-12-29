@@ -433,3 +433,24 @@ func TestSendChunkBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoverOwnUsername(t *testing.T) {
+	for _, name := range []string{"my_test_bot", "evil/path?x=1", ""} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"ok":true,"result":{"id":123,"is_bot":true,"username":%q}}`, name)
+		}))
+		b, err := newBot(testToken, tgbot.WithServerURL(s.URL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := b.Username(t.Context())
+		s.Close()
+		if name == "my_test_bot" {
+			if err != nil || got != name {
+				t.Fatal(err)
+			}
+		} else if err == nil {
+			t.Fatal("invalid username accepted")
+		}
+	}
+}
