@@ -1,0 +1,240 @@
+// Package app owns the trusted chat identity, persisted state and effect boundary.
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Intersubjective/tentura-assistant/internal/agent"
+	"github.com/Intersubjective/tentura-assistant/internal/link"
+	"github.com/Intersubjective/tentura-assistant/internal/telegram"
+	"github.com/Intersubjective/tentura-assistant/internal/tentura"
+)
+
+type repository interface {
+	Claim(context.Context, int64) (bool, error)
+	WithLock(context.Context, int64, func() error) error
+	Load(context.Context, int64) ([]byte, int64, error)
+	Save(context.Context, int64, int64, []byte) error
+}
+type messenger interface {
+	Send(context.Context, int64, string, []telegram.Button) error
+}
+type remote interface {
+	Authorize(string, string) string
+	Exchange(context.Context, string, string) (tentura.Token, error)
+	Refresh(context.Context, string) (tentura.Token, error)
+	Revoke(context.Context, string) error
+	Call(context.Context, string, string, map[string]any) (json.RawMessage, error)
+}
+type assistant interface {
+	Ask(context.Context, []agent.Message, []string, string, func(context.Context, string, map[string]any) (json.RawMessage, error)) (agent.Reply, error)
+}
+type App struct {
+	db                       repository
+	bot                      messenger
+	api                      remote
+	model                    assistant
+	public, issuer, username string
+	links                    link.Pending
+}
+
+func New(db repository, bot messenger, api remote, model assistant, public, issuer, username string) *App {
+	return &App{db: db, bot: bot, api: api, model: model, public: public, issuer: issuer, username: username}
+}
+
+type state struct {
+	Token     tentura.Token
+	History   []agent.Message
+	Memories  []string
+	Pending   *approval
+	Window    time.Time
+	Questions int
+}
+type turn struct {
+	*App
+	ctx           context.Context
+	user, version int64
+	state
+}
+
+func (a *App) Handle(parent context.Context, e telegram.Event) {
+	if e.User <= 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
+	defer cancel()
+	claimed, err := a.db.Claim(ctx, e.ID)
+	if err == nil && !claimed {
+		return
+	}
+	if err == nil {
+		err = a.db.WithLock(ctx, e.User, func() error {
+			b, v, err := a.db.Load(ctx, e.User)
+			if err != nil {
+				return err
+			}
+			t := &turn{App: a, ctx: ctx, user: e.User, version: v}
+			if len(b) > 0 {
+				if err = json.Unmarshal(b, &t.state); err != nil {
+					return err
+				}
+			}
+			return t.handle(e)
+		})
+	}
+	if err != nil {
+		// Upstream errors can include credentials, URL query strings or chat content.
+		slog.Warn("chat turn failed")
+		msg := "Could not complete the request. Check Tentura before repeating an action."
+		if errors.Is(err, tentura.ErrUnauthorized) {
+			msg = "Tentura access expired. Use /disconnect and /connect to reconnect."
+		}
+		notify, stop := context.WithTimeout(parent, 5*time.Second)
+		defer stop()
+		_ = a.bot.Send(notify, e.User, msg, nil)
+	}
+}
+func (t *turn) save() error {
+	b, err := json.Marshal(t.state)
+	if err != nil {
+		return err
+	}
+	if err = t.db.Save(t.ctx, t.user, t.version, b); err != nil {
+		return err
+	}
+	t.version++
+	return nil
+}
+func (t *turn) say(msg string, buttons ...telegram.Button) error {
+	return t.bot.Send(t.ctx, t.user, msg, buttons)
+}
+
+const help = `Ask me to find people, search Requests, check Activity or draft a Request. I can also chat normally.
+/memory — list saved facts
+/forget N — remove a fact and clear chat context
+/forget all — remove all facts and clear chat context
+/clear — clear recent chat and pending approval
+/disconnect — unlink Tentura and erase local chat and memories
+/connect — link Tentura`
+
+func (t *turn) handle(e telegram.Event) error {
+	text := strings.TrimSpace(e.Text)
+	switch {
+	case e.Callback != "":
+		return t.decide(e.Callback)
+	case text == "/help":
+		return t.say(help)
+	case text == "/disconnect":
+		return t.disconnect()
+	case strings.HasPrefix(text, "/start "):
+		return t.finish(strings.TrimSpace(text[7:]))
+	case text == "/start" || text == "/connect" || t.Token.Access == "":
+		return t.start()
+	case text == "/memory":
+		if len(t.Memories) == 0 {
+			return t.say("No saved memories.")
+		}
+		var out strings.Builder
+		for i, m := range t.Memories {
+			fmt.Fprintf(&out, "%d. %s\n", i+1, m)
+		}
+		return t.say(out.String())
+	case text == "/clear":
+		return t.clear()
+	case strings.HasPrefix(text, "/forget "):
+		return t.forget(strings.TrimSpace(text[8:]))
+	case text == "" || strings.HasPrefix(text, "/"):
+		return t.say(help)
+	default:
+		return t.ask(text)
+	}
+}
+
+func (t *turn) clear() error {
+	t.History = nil
+	t.Pending = nil
+	if err := t.save(); err != nil {
+		return err
+	}
+	return t.say(fmt.Sprintf("Chat context cleared. Saved facts remaining: %d.", len(t.Memories)))
+}
+func (t *turn) forget(s string) error {
+	if s == "all" {
+		t.Memories = nil
+		return t.clear()
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > len(t.Memories) {
+		return t.say("Choose a number from /memory or use /forget all.")
+	}
+	t.Memories = append(t.Memories[:n-1], t.Memories[n:]...)
+	return t.clear()
+}
+func (t *turn) ask(text string) error {
+	if time.Since(t.Window) >= time.Hour {
+		t.Window = time.Now()
+		t.Questions = 0
+	}
+	if t.Questions >= 30 {
+		return t.say("Hourly limit reached. Try again later.")
+	}
+	t.Questions++
+	t.Pending = nil
+	if err := t.save(); err != nil {
+		return err
+	}
+	reply, err := t.model.Ask(t.ctx, t.History, t.Memories, text, t.read)
+	if err != nil {
+		return err
+	}
+	if reply.Proposal != nil {
+		return t.offer(*reply.Proposal)
+	}
+	t.History = append(t.History, agent.Message{Role: "user", Content: text}, agent.Message{Role: "assistant", Content: reply.Text})
+	if n := len(t.History); n > 16 {
+		t.History = t.History[n-16:]
+	}
+	if err := t.save(); err != nil {
+		return err
+	}
+	return t.say(reply.Text)
+}
+
+func (t *turn) refresh() error {
+	tok, err := t.api.Refresh(t.ctx, t.Token.Refresh)
+	if err != nil {
+		return err
+	}
+	t.Token = tok
+	return t.save()
+}
+func (t *turn) call(name string, args map[string]any) (json.RawMessage, error) {
+	if time.Until(t.Token.Expires) < time.Minute {
+		if err := t.refresh(); err != nil {
+			return nil, err
+		}
+	}
+	return t.api.Call(t.ctx, t.Token.Access, name, args)
+}
+func (t *turn) read(_ context.Context, name string, args map[string]any) (json.RawMessage, error) {
+	switch name {
+	case "tentura_field_search", "tentura_people_context", "tentura_person_get", "tentura_request_search", "tentura_inbox", "tentura_request_get":
+	default:
+		return nil, errors.New("operation outside read grant")
+	}
+	b, err := t.call(name, args)
+	if !errors.Is(err, tentura.ErrUnauthorized) {
+		return b, err
+	}
+	if err = t.refresh(); err != nil {
+		return nil, err
+	}
+	return t.call(name, args)
+}
