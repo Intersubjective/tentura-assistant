@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"github.com/Intersubjective/tentura-assistant/internal/app"
+	"github.com/Intersubjective/tentura-assistant/internal/testdb"
 	"net"
 	"net/http"
 	"testing"
@@ -102,3 +103,22 @@ type localBot struct{}
 
 func (*localBot) Run(ctx context.Context, _ func(context.Context, telegram.Event)) { <-ctx.Done() }
 func (*localBot) Send(context.Context, int64, string, []telegram.Button) error     { return nil }
+
+func TestConnectedStartupCannotBindBusyPort(t *testing.T) {
+	_, dsn, _ := testdb.Database(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	c := config{addr: listener.Addr().String(), dsn: dsn, key: make([]byte, 32)}
+	if err := runConnected(t.Context(), c, nil, "test_bot", nil, nil); err == nil || err.Error() != "cannot bind LISTEN_ADDR" {
+		t.Fatal(err)
+	}
+}
+func TestStartRequiresConfig(t *testing.T) {
+	t.Setenv("TELEGRAM_TOKEN", "")
+	if start() == nil {
+		t.Fatal("missing Telegram token accepted")
+	}
+}

@@ -137,14 +137,7 @@ func (t *turn) handle(e telegram.Event) error {
 func (t *turn) command(text string) error {
 	switch {
 	case text == "/memory":
-		if len(t.Memories) == 0 {
-			return t.say("No saved memories.")
-		}
-		var out strings.Builder
-		for i, m := range t.Memories {
-			fmt.Fprintf(&out, "%d. %s\n", i+1, m)
-		}
-		return t.say(out.String())
+		return t.listMemories()
 	case text == "/clear":
 		return t.clear()
 	case strings.HasPrefix(text, "/forget "):
@@ -255,4 +248,15 @@ func (a *App) process(ctx context.Context, e telegram.Event) error {
 		}
 	}
 	return t.handle(e)
+}
+
+func (t *turn) listMemories() error {
+	if len(t.Memories) == 0 {
+		return t.say("No saved memories.")
+	}
+	var out strings.Builder
+	for i, m := range t.Memories {
+		fmt.Fprintf(&out, "%d. %s\n", i+1, m)
+	}
+	return t.say(out.String())
 }

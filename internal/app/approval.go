@@ -157,6 +157,10 @@ func (t *turn) publish(p *approval) error {
 	if err != nil {
 		return err
 	}
+	return t.publicationResult(p, r)
+}
+
+func (t *turn) publicationResult(p *approval, r writeResult) error {
 	if r.Code == "confirmation_required" {
 		if p.Confirmation != "" || r.Operation == "" {
 			return t.say("Confirmation expired. Review the draft in Tentura.")

@@ -341,3 +341,39 @@ func TestOAuthDocument(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 }
+
+func TestApprovalLimitsAndMalformedActions(t *testing.T) {
+	a, f := setup()
+	tr := &turn{App: a, ctx: t.Context(), user: 1}
+	if tr.offer(agent.Proposal{Kind: "publish"}) == nil {
+		t.Fatal("unprivileged publication")
+	}
+	for _, p := range []agent.Proposal{
+		{Kind: "remember", Content: "  "}, {Kind: "remember", Content: strings.Repeat("x", 1025)},
+		{Kind: "draft_request", Title: "x"}, {Kind: "draft_request", Title: strings.Repeat("🚀", 31)},
+		{Kind: "draft_request", Title: "Hello", Description: strings.Repeat("x", 2049)},
+	} {
+		if err := tr.offer(p); err != nil || len(f.buttons) > 0 || tr.Pending != nil {
+			t.Fatal("accepted invalid proposal", err)
+		}
+	}
+	tr.Memories = make([]string, 16)
+	if err := tr.offer(agent.Proposal{Kind: "remember", Content: "one more"}); err != nil || tr.Pending != nil {
+		t.Fatal("memory overflow")
+	}
+	if _, err := tr.read(t.Context(), "tentura_request_publish", nil); err == nil || len(f.calls) > 0 {
+		t.Fatal("read callback dispatched a write")
+	}
+}
+func TestBudgetCannotBeResetWithClear(t *testing.T) {
+	a, f := setup()
+	f.connect(t, a, 1)
+	for range 30 {
+		f.send(a, 1, "hello")
+	}
+	f.send(a, 1, "/clear")
+	f.send(a, 1, "hello")
+	if f.asks != 30 || !strings.Contains(f.text, "limit") {
+		t.Fatal(f.asks, f.text)
+	}
+}

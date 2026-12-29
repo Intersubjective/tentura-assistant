@@ -107,6 +107,10 @@ func run(ctx context.Context, c config) error {
 	if err != nil {
 		return err
 	}
+	return runConnected(ctx, c, bot, username, api, model)
+}
+
+func runConnected(ctx context.Context, c config, bot *telegram.Bot, username string, api *tentura.Client, model *agent.Agent) error {
 	db, err := store.Open(ctx, c.dsn, c.key)
 	if err != nil {
 		return errors.New("database startup failed")
