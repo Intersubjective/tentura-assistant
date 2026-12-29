@@ -106,48 +106,60 @@ func (b *Bot) receive(ctx context.Context, api *tgbot.Bot, update *models.Update
 	if ctx.Err() != nil || update == nil {
 		return
 	}
-	event := Event{ID: update.ID}
+	var event Event
+	var ok bool
 	if query := update.CallbackQuery; query != nil {
-		// Acknowledge before invoking application code, even when rejecting an
-		// unsupported callback. Bound the wait and never retry this write.
-		if query.ID != "" {
-			ackCtx, cancel := context.WithTimeout(ctx, callbackTimeout)
-			_, _ = api.AnswerCallbackQuery(ackCtx, &tgbot.AnswerCallbackQueryParams{CallbackQueryID: query.ID})
-			cancel()
-		}
-		if query.Data == "" || query.InlineMessageID != "" || query.From.IsBot {
-			return
-		}
-		var chat *models.Chat
-		switch query.Message.Type {
-		case models.MaybeInaccessibleMessageTypeMessage:
-			if query.Message.Message != nil {
-				chat = &query.Message.Message.Chat
-			}
-		case models.MaybeInaccessibleMessageTypeInaccessibleMessage:
-			if query.Message.InaccessibleMessage != nil {
-				chat = &query.Message.InaccessibleMessage.Chat
-			}
-		}
-		if !privateSender(chat, query.From.ID) {
-			return
-		}
-		event.User = query.From.ID
-		event.Callback = query.Data
-	} else if message := update.Message; message != nil {
-		if message.Text == "" || message.From == nil || message.From.IsBot ||
-			message.SenderChat != nil || message.BusinessConnectionID != "" ||
-			!privateSender(&message.Chat, message.From.ID) {
-			return
-		}
-		event.User = message.From.ID
-		event.Text = message.Text
+		acknowledgeCallback(ctx, api, query.ID)
+		event, ok = callbackEvent(query)
 	} else {
-		return
+		event, ok = messageEvent(update.Message)
 	}
-	if ctx.Err() == nil && b.handle != nil {
+	if ok && ctx.Err() == nil && b.handle != nil {
+		event.ID = update.ID
 		b.handle(ctx, event)
 	}
+}
+
+func acknowledgeCallback(ctx context.Context, api *tgbot.Bot, id string) {
+	if id == "" {
+		return
+	}
+	// Acknowledge before invoking application code, even when rejecting an
+	// unsupported callback. Bound the wait and never retry this write.
+	ackCtx, cancel := context.WithTimeout(ctx, callbackTimeout)
+	defer cancel()
+	_, _ = api.AnswerCallbackQuery(ackCtx, &tgbot.AnswerCallbackQueryParams{CallbackQueryID: id})
+}
+
+func callbackEvent(query *models.CallbackQuery) (Event, bool) {
+	if query.Data == "" || query.InlineMessageID != "" || query.From.IsBot ||
+		!privateSender(callbackChat(query.Message), query.From.ID) {
+		return Event{}, false
+	}
+	return Event{User: query.From.ID, Callback: query.Data}, true
+}
+
+func callbackChat(message models.MaybeInaccessibleMessage) *models.Chat {
+	switch message.Type {
+	case models.MaybeInaccessibleMessageTypeMessage:
+		if message.Message != nil {
+			return &message.Message.Chat
+		}
+	case models.MaybeInaccessibleMessageTypeInaccessibleMessage:
+		if message.InaccessibleMessage != nil {
+			return &message.InaccessibleMessage.Chat
+		}
+	}
+	return nil
+}
+
+func messageEvent(message *models.Message) (Event, bool) {
+	if message == nil || message.Text == "" || message.From == nil || message.From.IsBot ||
+		message.SenderChat != nil || message.BusinessConnectionID != "" ||
+		!privateSender(&message.Chat, message.From.ID) {
+		return Event{}, false
+	}
+	return Event{User: message.From.ID, Text: message.Text}, true
 }
 
 func privateSender(chat *models.Chat, user int64) bool {
@@ -169,18 +181,34 @@ func (b *Bot) Send(ctx context.Context, user int64, text string, buttons []Butto
 	if text == "" || !utf8.ValidString(text) {
 		return errors.New("telegram: text must be nonempty valid UTF-8")
 	}
-	var keyboard *models.InlineKeyboardMarkup
-	if len(buttons) > 0 {
-		keyboard = &models.InlineKeyboardMarkup{InlineKeyboard: make([][]models.InlineKeyboardButton, 0, len(buttons))}
-		for _, button := range buttons {
-			if strings.TrimSpace(button.Label) == "" || !utf8.ValidString(button.Label) ||
-				!utf8.ValidString(button.Data) || !utf8.ValidString(button.URL) ||
-				(button.Data == "") == (button.URL == "") || len(button.Data) > 64 {
-				return errors.New("telegram: button requires a label and either a URL or 1 to 64 bytes of callback data")
-			}
-			keyboard.InlineKeyboard = append(keyboard.InlineKeyboard, []models.InlineKeyboardButton{{Text: button.Label, CallbackData: button.Data, URL: button.URL}})
-		}
+	keyboard, err := buildKeyboard(buttons)
+	if err != nil {
+		return err
 	}
+	return b.sendChunks(ctx, user, text, keyboard)
+}
+
+func buildKeyboard(buttons []Button) (*models.InlineKeyboardMarkup, error) {
+	if len(buttons) == 0 {
+		return nil, nil
+	}
+	keyboard := &models.InlineKeyboardMarkup{InlineKeyboard: make([][]models.InlineKeyboardButton, 0, len(buttons))}
+	for _, button := range buttons {
+		if !validButton(button) {
+			return nil, errors.New("telegram: button requires a label and either a URL or 1 to 64 bytes of callback data")
+		}
+		keyboard.InlineKeyboard = append(keyboard.InlineKeyboard, []models.InlineKeyboardButton{{Text: button.Label, CallbackData: button.Data, URL: button.URL}})
+	}
+	return keyboard, nil
+}
+
+func validButton(button Button) bool {
+	return strings.TrimSpace(button.Label) != "" && utf8.ValidString(button.Label) &&
+		utf8.ValidString(button.Data) && utf8.ValidString(button.URL) &&
+		(button.Data == "") != (button.URL == "") && len(button.Data) <= 64
+}
+
+func (b *Bot) sendChunks(ctx context.Context, user int64, text string, keyboard *models.InlineKeyboardMarkup) error {
 	for text != "" {
 		if err := ctx.Err(); err != nil {
 			return err

@@ -66,23 +66,16 @@ type Client struct {
 // register it or fetch metadata. redirectURI must exactly match its registration,
 // and must use HTTPS or an HTTP loopback IP address for a native application.
 func New(origin, clientID, redirectURI string) (*Client, error) {
-	u, ok := absoluteURL(origin)
-	if !ok || u.Scheme != "https" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery {
+	u, ok := originURL(origin)
+	if !ok {
 		return nil, errConfig
 	}
 	id, ok := absoluteURL(clientID)
 	if !ok || id.Scheme != "https" {
 		return nil, errConfig
 	}
-	redirect, ok := absoluteURL(redirectURI)
-	if !ok {
+	if !validRedirect(redirectURI) {
 		return nil, errConfig
-	}
-	if redirect.Scheme != "https" {
-		ip := net.ParseIP(redirect.Hostname())
-		if redirect.Scheme != "http" || ip == nil || !ip.IsLoopback() {
-			return nil, errConfig
-		}
 	}
 	return &Client{origin: "https://" + u.Host, clientID: clientID, redirectURI: redirectURI, http: &http.Client{
 		Timeout:       30 * time.Second,
@@ -90,18 +83,43 @@ func New(origin, clientID, redirectURI string) (*Client, error) {
 	}}, nil
 }
 
+func originURL(raw string) (*url.URL, bool) {
+	u, ok := absoluteURL(raw)
+	if !ok || u.Scheme != "https" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery {
+		return nil, false
+	}
+	return u, true
+}
+
+func validRedirect(raw string) bool {
+	u, ok := absoluteURL(raw)
+	if !ok {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Scheme == "http" && ip != nil && ip.IsLoopback()
+}
+
 func absoluteURL(raw string) (*url.URL, bool) {
 	u, err := url.Parse(raw)
 	if err != nil || !u.IsAbs() || u.Opaque != "" || u.Hostname() == "" || u.User != nil || strings.Contains(raw, "#") {
 		return nil, false
 	}
-	if port := u.Port(); port != "" {
-		n, err := strconv.Atoi(port)
-		if err != nil || n < 1 || n > 65535 {
-			return nil, false
-		}
+	if !validPort(u.Port()) {
+		return nil, false
 	}
 	return u, true
+}
+
+func validPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
 }
 
 // Authorize builds the consent URL with S256 PKCE and both required scopes.
@@ -126,12 +144,7 @@ func validVerifier(s string) bool {
 	if len(s) < 43 || len(s) > 128 {
 		return false
 	}
-	for _, b := range []byte(s) {
-		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || strings.ContainsRune("-._~", rune(b))) {
-			return false
-		}
-	}
-	return true
+	return validCredentialChars(s, "-._~")
 }
 
 // Exchange redeems a code once using the pending login's PKCE verifier. The
@@ -167,6 +180,10 @@ func (c *Client) token(ctx context.Context, form url.Values) (Token, error) {
 	if len(body) > maxTokenBytes {
 		return Token{}, errToken
 	}
+	return decodeToken(body)
+}
+
+func decodeToken(body []byte) (Token, error) {
 	var wire struct {
 		Access  string `json:"access_token"`
 		Refresh string `json:"refresh_token"`
@@ -238,23 +255,34 @@ func (c *Client) Call(ctx context.Context, accessToken, tool string, args map[st
 	}
 	sdk := mcpclient.NewClient(trans, mcpclient.WithProtocolVersion(legacyVersion), mcpclient.WithManualInputRoundTrips())
 	defer sdk.Close()
-	if err := sdk.Start(ctx); err != nil {
+	if err := initializeSDK(ctx, sdk); err != nil {
+		return nil, err
+	}
+	result, err := sdk.CallTool(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{Name: tool, Arguments: args}})
+	if err != nil {
 		return nil, mcpError(ctx, err)
+	}
+	return toolResult(result)
+}
+
+func initializeSDK(ctx context.Context, sdk *mcpclient.Client) error {
+	if err := sdk.Start(ctx); err != nil {
+		return mcpError(ctx, err)
 	}
 	initialized, err := sdk.Initialize(ctx, mcp.InitializeRequest{Params: mcp.InitializeParams{
 		ProtocolVersion: legacyVersion,
 		ClientInfo:      mcp.Implementation{Name: "tentura-assistant", Version: "1.0.0"},
 	}})
 	if err != nil {
-		return nil, mcpError(ctx, err)
+		return mcpError(ctx, err)
 	}
 	if initialized.ProtocolVersion != legacyVersion {
-		return nil, errMCP
+		return errMCP
 	}
-	result, err := sdk.CallTool(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{Name: tool, Arguments: args}})
-	if err != nil {
-		return nil, mcpError(ctx, err)
-	}
+	return nil
+}
+
+func toolResult(result *mcp.CallToolResult) (json.RawMessage, error) {
 	if result == nil {
 		return nil, errResult
 	}
@@ -268,8 +296,12 @@ func (c *Client) Call(ctx context.Context, accessToken, tool string, args map[st
 		}
 		return body, nil
 	}
-	if len(result.Content) == 1 {
-		if text, ok := mcp.AsTextContent(result.Content[0]); ok && json.Valid([]byte(text.Text)) {
+	return legacyToolResult(result.Content)
+}
+
+func legacyToolResult(content []mcp.Content) (json.RawMessage, error) {
+	if len(content) == 1 {
+		if text, ok := mcp.AsTextContent(content[0]); ok && json.Valid([]byte(text.Text)) {
 			return json.RawMessage(text.Text), nil
 		}
 	}
@@ -285,12 +317,20 @@ func validBearer(s string) bool {
 	if unpadded == "" {
 		return false
 	}
-	for _, b := range []byte(unpadded) {
-		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || strings.ContainsRune("-._~+/", rune(b))) {
+	return validCredentialChars(unpadded, "-._~+/")
+}
+
+func validCredentialChars(s, punctuation string) bool {
+	for _, b := range []byte(s) {
+		if !asciiAlphanumeric(b) && !strings.ContainsRune(punctuation, rune(b)) {
 			return false
 		}
 	}
 	return true
+}
+
+func asciiAlphanumeric(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }
 
 func mcpError(ctx context.Context, err error) error {
