@@ -19,14 +19,23 @@ const (
 	callbackTimeout = 2 * time.Second
 )
 
-// Event contains either plain Text or Callback data, never both. ID is the
-// Telegram update ID, not the message ID. User is a verified private-chat sender.
+// Album contains up to ten photo file IDs in message order.
+// An Event holds a pointer so Event remains comparable.
+type Album struct {
+	FileIDs []string
+}
+
+// Event contains text, a photo album with Text as its caption, or Callback data.
+// Captions are passed literally; command interpretation belongs to the caller.
+// ID is the first Telegram update ID, not the message ID. User is a verified
+// private-chat sender.
 // Telegram delivery is at least once; consumers may deduplicate using ID.
 type Event struct {
 	ID       int64
 	User     int64
 	Text     string
 	Callback string
+	Photos   *Album
 }
 
 // Button is an inline keyboard button. Exactly one of Data or URL must be set.
@@ -37,14 +46,20 @@ type Button struct {
 	URL   string
 }
 
-// Bot receives private-chat events and sends plain-text messages. Construct it
-// with New. Send may be called concurrently with Run or other Send calls.
+// Bot receives private-chat events and sends text and photos. Construct it with
+// New. Outbound methods may be called concurrently with Run and each other.
 type Bot struct {
-	api     *tgbot.Bot
-	runGate chan struct{}
-	// Only the active Run writes handle, before starting and after joining the
-	// client's workers. runGate serializes Runs; workers invoke it synchronously.
-	handle func(context.Context, Event)
+	api            *tgbot.Bot
+	runGate        chan struct{}
+	token          string
+	downloadClient *http.Client
+	// Only Run sets incoming, before starting and after joining API workers.
+	incoming chan incomingUpdate
+}
+
+type incomingUpdate struct {
+	update *models.Update
+	done   chan struct{}
 }
 
 // New constructs a long-polling bot without making a network request. Token
@@ -59,7 +74,7 @@ func newBot(token string, options ...tgbot.Option) (*Bot, error) {
 	if strings.TrimSpace(token) == "" || strings.ContainsAny(token, " \t\r\n") {
 		return nil, errors.New("telegram: invalid token")
 	}
-	b := &Bot{runGate: make(chan struct{}, 1)}
+	b := &Bot{runGate: make(chan struct{}, 1), token: token, downloadClient: &http.Client{Timeout: time.Minute}}
 	options = append(options,
 		tgbot.WithSkipGetMe(),
 		tgbot.WithWorkers(1),
@@ -85,9 +100,12 @@ func newBot(token string, options ...tgbot.Option) (*Bot, error) {
 }
 
 // Run blocks until ctx is canceled and any active handler returns. Handlers run
-// one at a time in polling order and must respect ctx for prompt shutdown.
+// one at a time and must respect ctx for prompt shutdown. Albums debounce for
+// 1.2 seconds and flush before the next same-user event outside that album.
+// At most 64 albums are buffered; capacity pressure flushes the oldest first.
 // Concurrent Runs on the same Bot wait for the active Run or their own context.
-// A nil handle discards events (callbacks are still acknowledged).
+// A nil handle discards events (callbacks are still acknowledged). Pending
+// albums are discarded on cancellation; no delayed handlers outlive Run.
 func (b *Bot) Run(ctx context.Context, handle func(context.Context, Event)) {
 	if ctx.Err() != nil {
 		return
@@ -97,26 +115,32 @@ func (b *Bot) Run(ctx context.Context, handle func(context.Context, Event)) {
 	case <-ctx.Done():
 		return
 	}
-	defer func() { b.handle = nil; <-b.runGate }()
-	b.handle = handle
-	b.api.Start(ctx)
+	defer func() { <-b.runGate }()
+	if ctx.Err() != nil {
+		return
+	}
+	b.incoming = make(chan incomingUpdate)
+	pollCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); b.api.Start(pollCtx) }()
+	defer func() { cancel(); <-done; b.incoming = nil }()
+	b.runEvents(ctx, handle, done)
 }
 
-func (b *Bot) receive(ctx context.Context, api *tgbot.Bot, update *models.Update) {
+func (b *Bot) receive(ctx context.Context, _ *tgbot.Bot, update *models.Update) {
 	if ctx.Err() != nil || update == nil {
 		return
 	}
-	var event Event
-	var ok bool
-	if query := update.CallbackQuery; query != nil {
-		acknowledgeCallback(ctx, api, query.ID)
-		event, ok = callbackEvent(query)
-	} else {
-		event, ok = messageEvent(update.Message)
+	item := incomingUpdate{update: update, done: make(chan struct{})}
+	select {
+	case b.incoming <- item:
+	case <-ctx.Done():
+		return
 	}
-	if ok && ctx.Err() == nil && b.handle != nil {
-		event.ID = update.ID
-		b.handle(ctx, event)
+	// Keep the client's worker synchronous with application handling.
+	select {
+	case <-item.done:
+	case <-ctx.Done():
 	}
 }
 
@@ -154,12 +178,45 @@ func callbackChat(message models.MaybeInaccessibleMessage) *models.Chat {
 }
 
 func messageEvent(message *models.Message) (Event, bool) {
-	if message == nil || message.Text == "" || message.From == nil || message.From.IsBot ||
-		message.SenderChat != nil || message.BusinessConnectionID != "" ||
-		!privateSender(&message.Chat, message.From.ID) {
+	if !privateMessage(message) {
+		return Event{}, false
+	}
+	if len(message.Photo) != 0 {
+		fileID := largestPhotoFileID(message.Photo)
+		if fileID == "" {
+			return Event{}, false
+		}
+		return Event{User: message.From.ID, Text: message.Caption, Photos: &Album{FileIDs: []string{fileID}}}, true
+	}
+	if message.Text == "" || message.Document != nil {
 		return Event{}, false
 	}
 	return Event{User: message.From.ID, Text: message.Text}, true
+}
+
+func privateMessage(message *models.Message) bool {
+	return message != nil && message.From != nil && !message.From.IsBot &&
+		message.SenderChat == nil && message.BusinessConnectionID == "" &&
+		privateSender(&message.Chat, message.From.ID)
+}
+
+// largestPhotoFileID prefers file size, then pixel area, retaining the first
+// variant on an exact tie. Variants without a usable file ID are ignored.
+func largestPhotoFileID(photos []models.PhotoSize) string {
+	var largest models.PhotoSize
+	for _, photo := range photos {
+		if photo.FileID != "" && (largest.FileID == "" || largerPhoto(photo, largest)) {
+			largest = photo
+		}
+	}
+	return largest.FileID
+}
+
+func largerPhoto(photo, other models.PhotoSize) bool {
+	if photo.FileSize != other.FileSize {
+		return photo.FileSize > other.FileSize
+	}
+	return int64(photo.Width)*int64(photo.Height) > int64(other.Width)*int64(other.Height)
 }
 
 func privateSender(chat *models.Chat, user int64) bool {
