@@ -54,11 +54,13 @@ type state struct {
 	History   []agent.Message
 	Memories  []string
 	Pending   *approval
+	Photos    *album
 	Window    time.Time
 	Questions int
 }
 type turn struct {
 	*App
+	cards         cards
 	ctx           context.Context
 	user, version int64
 	state
@@ -109,6 +111,7 @@ func (t *turn) say(msg string, buttons ...telegram.Button) error {
 }
 
 const help = `Ask me to find people, search Requests, check Activity or draft a Request. I can also chat normally.
+Send photos with a caption like “Add these to my garden Request, use #1 as cover”, or send instructions afterwards.
 /memory — list saved facts
 /forget N — remove a fact and clear chat context
 /forget all — remove all facts and clear chat context
@@ -118,6 +121,13 @@ const help = `Ask me to find people, search Requests, check Activity or draft a 
 
 func (t *turn) handle(e telegram.Event) error {
 	text := strings.TrimSpace(e.Text)
+	if e.Photos != nil {
+		return t.receivePhotos(e.Photos.FileIDs, text)
+	}
+	return t.handleText(e, text)
+}
+
+func (t *turn) handleText(e telegram.Event, text string) error {
 	switch {
 	case e.Callback != "":
 		return t.decide(e.Callback)
@@ -151,6 +161,7 @@ func (t *turn) command(text string) error {
 
 func (t *turn) clear() error {
 	t.History = nil
+	t.Photos = nil
 	t.Pending = nil
 	if err := t.save(); err != nil {
 		return err
@@ -191,7 +202,13 @@ func (t *turn) respond(text string) error {
 	if err := t.ensureAccess(t.ctx); err != nil {
 		return err
 	}
-	reply, err := t.model.Ask(t.ctx, t.History, t.Memories, text, t.read)
+	ctx := t.ctx
+	if t.Photos != nil && time.Now().Before(t.Photos.Expires) {
+		ctx = agent.WithPhotos(ctx, len(t.Photos.IDs))
+	} else {
+		t.Photos = nil
+	}
+	reply, err := t.model.Ask(ctx, t.History, t.Memories, text, t.modelRead)
 	if err != nil {
 		return err
 	}
@@ -205,7 +222,19 @@ func (t *turn) respond(text string) error {
 	if err := t.save(); err != nil {
 		return err
 	}
-	return t.say(reply.Text)
+	if err := t.say(reply.Text); err != nil {
+		return err
+	}
+	t.sendCards()
+	return nil
+}
+
+func (t *turn) modelRead(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {
+	b, err := t.read(ctx, name, args)
+	if err == nil {
+		t.cards.collect(name, b)
+	}
+	return b, err
 }
 
 func (t *turn) refresh(ctx context.Context) error {

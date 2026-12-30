@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Intersubjective/tentura-assistant/internal/agent"
 	"github.com/Intersubjective/tentura-assistant/internal/store"
+	"github.com/Intersubjective/tentura-assistant/internal/telegram"
 	"github.com/Intersubjective/tentura-assistant/internal/testdb"
 )
 
@@ -73,5 +75,53 @@ func TestApprovalSurvivesRestartWithoutCrossingAccounts(t *testing.T) {
 	f.send(a, 1, "where")
 	if f.text != "unknown" {
 		t.Fatal("forget left residue", f.text)
+	}
+}
+
+func TestPhotoApprovalResumesAfterRestartWithNoMediaInModel(t *testing.T) {
+	_, dsn, _ := testdb.Database(t)
+	key := make([]byte, 32)
+	rand.Read(key)
+	_, base := setup()
+	f := &photoFake{fake: base}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		text := string(raw)
+		if err != nil || !strings.Contains(text, "2 photos") || !strings.Contains(text, "my garden") || strings.Contains(text, "picA") || strings.Contains(text, "picB") || strings.Contains(text, "cGljQQ==") {
+			t.Error("wrong model input")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":"append_photos","arguments":"{\"request_id\":\"B123\",\"cover\":1}"}}]}}]}`)
+	}))
+	defer server.Close()
+	model, err := agent.New(server.URL+"/v1", "test", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func() (*App, *store.Store) {
+		db, err := store.Open(t.Context(), dsn, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return New(db, f, f, model, "https://a.example", "https://t.example", "my_bot"), db
+	}
+	a, db := start()
+	f.connect(t, a, 1)
+	f.id++
+	a.Handle(t.Context(), telegram.Event{ID: f.id, User: 1, Photos: &telegram.Album{FileIDs: []string{"picA", "picB"}}})
+	db.Close()
+	a, db = start()
+	f.send(a, 1, "Add to my garden Request and use #1 as cover")
+	first := f.button(t)
+	db.Close()
+	a, db = start()
+	f.send(a, 1, first)
+	second := f.button(t)
+	db.Close()
+	a, db = start()
+	defer db.Close()
+	f.send(a, 1, second)
+	if f.staged != 2 || f.attempts != 2 || !strings.Contains(f.text, "Added") {
+		t.Fatal(f.text)
 	}
 }

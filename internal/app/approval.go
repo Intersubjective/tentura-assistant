@@ -18,6 +18,7 @@ type approval struct {
 	Nonce                            string
 	Expires                          time.Time
 	Proposal                         agent.Proposal
+	Files, Staged                    []string
 	RequestID, Confirmation, Warning string
 }
 
@@ -28,6 +29,8 @@ func validDraft(p agent.Proposal) bool {
 
 func (t *turn) offer(p agent.Proposal) error {
 	switch p.Kind {
+	case "append_photos":
+		return t.offerPhotos(p)
 	case "remember":
 		if len(t.Memories) >= 16 {
 			return t.say("Memory full. Use /memory and /forget N to make room.")
@@ -54,18 +57,25 @@ func (t *turn) prompt(p approval) error {
 	if err := t.save(); err != nil {
 		return err
 	}
-	title, label := "Save this private Request draft?", "Save draft"
-	body := p.Proposal.Title + "\n\n" + p.Proposal.Description
+	title, label, body := p.preview()
+	return t.say(title+"\n\n"+body, telegram.Button{Label: label, Data: "yes:" + p.Nonce}, telegram.Button{Label: "Cancel", Data: "no:" + p.Nonce})
+}
+
+func (p *approval) preview() (string, string, string) {
+	if p.Proposal.Kind == "append_photos" {
+		return p.photoPrompt()
+	}
 	if p.Proposal.Kind == "remember" {
-		title, label, body = "Remember this fact?", "Remember", p.Proposal.Content
+		return "Remember this fact?", "Remember", p.Proposal.Content
+	}
+	body := p.Proposal.Title + "\n\n" + p.Proposal.Description
+	if p.Confirmation != "" {
+		return "Confirm publication of draft " + p.RequestID + "?\nTentura says: " + p.Warning, "Confirm publication", body
 	}
 	if p.RequestID != "" {
-		title, label = "Publish the current version of draft "+p.RequestID+" in Tentura? Concurrent edits may be included. If you have edited it elsewhere, cancel and review in Tentura.", "Publish current draft"
+		return "Publish the current version of draft " + p.RequestID + " in Tentura? Concurrent edits may be included. If you have edited it elsewhere, cancel and review in Tentura.", "Publish current draft", body
 	}
-	if p.Confirmation != "" {
-		title, label = "Confirm publication of draft "+p.RequestID+"?\nTentura says: "+p.Warning, "Confirm publication"
-	}
-	return t.say(title+"\n\n"+body, telegram.Button{Label: label, Data: "yes:" + p.Nonce}, telegram.Button{Label: "Cancel", Data: "no:" + p.Nonce})
+	return "Save this private Request draft?", "Save draft", body
 }
 
 func (p *approval) accepts(choice, key string) bool {
@@ -83,6 +93,9 @@ func (t *turn) decide(data string) error {
 		if err := t.save(); err != nil {
 			return err
 		}
+		if p.Proposal.Kind == "append_photos" {
+			return t.say("Cancelled. No photos attached. Any privately staged uploads remain in Tentura.")
+		}
 		return t.say("Cancelled. Any saved draft remains private.")
 	}
 	return t.accept(p)
@@ -90,6 +103,11 @@ func (t *turn) decide(data string) error {
 
 func (t *turn) accept(p *approval) error {
 	switch p.Proposal.Kind {
+	case "append_photos":
+		if err := t.save(); err != nil {
+			return err
+		}
+		return t.appendPhotos(p)
 	case "remember":
 		t.Memories = append(t.Memories, p.Proposal.Content)
 		if err := t.save(); err != nil {

@@ -9,6 +9,7 @@ require (
 	github.com/mark3labs/mcp-go v1.10.0
 	github.com/openai/openai-go/v4 v4.16.1
 	github.com/pressly/goose/v3 v3.30.2
+	golang.org/x/image v0.46.0
 )
 
 require (
