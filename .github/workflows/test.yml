@@ -17,16 +17,73 @@ jobs:
           --health-cmd "pg_isready -U postgres"
           --health-interval 3s --health-timeout 3s --health-retries 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            Dockerfile
       - run: test -z "$(gofmt -l cmd internal)"
       - run: go mod download && go mod verify && go mod tidy -diff
       - run: go vet ./...
       - run: go test -race -count=1 ./...
         env:
           TEST_DATABASE_URL: postgres://postgres:localtest@127.0.0.1:${{ job.services.db.ports['5432'] }}/postgres?sslmode=disable
-      - run: CGO_ENABLED=0 go build -mod=readonly ./cmd/assistant
+      - name: Build and check the runtime image
+        run: |
+          rootfs="$RUNNER_TEMP/rootfs"
+          mkdir -p "$rootfs/etc/ssl/certs"
+          cp /etc/ssl/certs/ca-certificates.crt "$rootfs/etc/ssl/certs/"
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false \
+            -ldflags="-s -w" -o "$rootfs/assistant" ./cmd/assistant
+          docker build --build-context ci="$rootfs" --build-arg SOURCE=ci \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label org.opencontainers.image.licenses=Apache-2.0 \
+            -t assistant:tested .
+          scripts/check-image.sh assistant:tested
+      - name: Export tested image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker save assistant:tested | gzip -1 > "$RUNNER_TEMP/image.tar.gz"
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-main
+      queue: max
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
+      - name: Publish to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker load -i image.tar.gz
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag assistant:tested "$image:sha-$GITHUB_SHA"
+          docker push "$image:sha-$GITHUB_SHA"
+          docker buildx imagetools inspect "$image:sha-$GITHUB_SHA"
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            docker tag assistant:tested "$image:latest"
+            docker push "$image:latest"
+          fi
