@@ -1,9 +1,14 @@
 package tentura
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"net/http"
 	"net/url"
 	"os"
@@ -86,6 +91,39 @@ func TestTenturaPeer(t *testing.T) {
 	result = call("tentura_request_publish", args)
 	if result["request_id"] != id {
 		t.Fatal("not published")
+	}
+	photo := func(level uint8) string {
+		var pic bytes.Buffer
+		img := image.NewGray(image.Rect(0, 0, 8, 8))
+		img.SetGray(2, 2, color.Gray{Y: level})
+		if err := jpeg.Encode(&pic, img, nil); err != nil {
+			t.Fatal(err)
+		}
+		return base64.StdEncoding.EncodeToString(pic.Bytes())
+	}
+	encoded := []string{photo(0), photo(255)}
+	if encoded[0] == encoded[1] {
+		t.Fatal("indistinguishable test photos")
+	}
+	media := call("tentura_request_state", map[string]any{"request_id": id, "expand": []string{"media"}, "media_limit": 10})
+	if media["media"].(map[string]any)["canAppendPhotos"] != true {
+		t.Fatal("missing append support")
+	}
+	ids := []string{}
+	for i, op := range []string{"stage_first", "stage_second"} {
+		staged := call("tentura_request_media_stage", map[string]any{"request_id": id, "operation_id": op, "file": map[string]any{"name": "photo.jpg", "mime_type": "image/jpeg", "base64": encoded[i]}})
+		ids = append(ids, staged["image_id"].(string))
+	}
+	attach := map[string]any{"request_id": id, "operation_id": "attach_photos", "image_ids": ids, "cover_image_id": ids[0]}
+	if call("tentura_request_media_append", attach)["code"] != "confirmation_required" {
+		t.Fatal("missing photo challenge")
+	}
+	attach["confirm"] = true
+	if call("tentura_request_media_append", attach)["request_id"] != id {
+		t.Fatal("not attached")
+	}
+	if call("tentura_request_cover", map[string]any{"request_id": id})["base64"] != encoded[0] {
+		t.Fatal("wrong cover bytes")
 	}
 	if err = c.Revoke(ctx, tok.Refresh); err != nil {
 		t.Fatal(err)

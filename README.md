@@ -7,7 +7,36 @@ Tentura's public MCP interface and keeps its own small encrypted PostgreSQL stor
 Try “Who in my circle has worked with solar panels?”, “What needs my attention?”,
 “Remember that I am building a house in Portugal”, or “Draft a Request for help
 with the roof”. The model is prompted to use your language. Bot controls are in
-English. Only private text chats are supported.
+English. Use a private Telegram chat. The bot accepts text and photos.
+
+## Request photos
+
+Send one photo or a Telegram album with a caption such as “Add these to my
+garden Request and use the first as its cover.” Without a caption, send
+instructions within ten minutes. A new album replaces the previous selection.
+Send JPEGs as Telegram photos, up to 5 MiB each. Documents, file pinning,
+people’s avatars and image interpretation are outside this version.
+
+Check the Request title, ID, count and cover number before approving.
+The bot downloads the files only after approval. Tentura may then ask for
+another confirmation. Appending preserves existing photos and their order.
+Without a cover choice, Tentura keeps the current cover or selects the first
+new photo if none exists. The limit is ten photos including private uploads.
+Interrupting or cancelling after staging can leave private uploads that
+count toward this limit.
+
+After a search, the bot tries to show photo covers for up to five distinct
+visible Requests with their titles. It sends the text first. Symbol covers,
+missing images and unavailable previews are skipped. Telegram receives
+copies of the photos it displays. The model receives captions and the
+number of photos, never image bytes or Telegram file IDs. File references
+are stored in the encrypted chat state and expire for use after ten minutes.
+Use `/clear` to discard the local selection and pending approvals.
+
+Deploy Tentura with `tentura_request_cover`, `tentura_request_media_append`
+and the author’s `media.canAppendPhotos` flag in `tentura_request_state`.
+Older servers retain text search. The assistant will decline uploads when
+it cannot verify append support.
 
 ## Run with Docker Compose
 
@@ -71,8 +100,8 @@ old database backups. Review the provider's data policy before inviting users.
   tools. Search results and memories are untrusted. They can still bias a
   reply or a proposed action. Inspect content before approving it.
 - A model proposal never directly writes. The application asks before
-  remembering a fact, saving a private Request draft, and publishing that
-  draft. A new question replaces the previous pending action. Only a
+  remembering a fact, uploading photos, saving a private Request draft,
+  and publishing that draft. A new question replaces the previous pending action. Only a
   matching Telegram button works, once, within ten minutes. Server challenges
   require another button and display the server's reason.
 - Publication targets the **current draft by ID**. The app checks visible
@@ -107,7 +136,8 @@ For a real server contract test, keep a configured Tentura checkout at
 `../tentura` with Dart dependencies and its test PostgreSQL running. Run
 `integration/run.sh`. It compiles a Go test peer, queues through Tentura's
 test wrapper and uses a disposable database. The fixture supplies an approved
-test code and client ID. Public DNS, live Telegram, paid completions and the
+test code and client ID. It stages two JPEGs, confirms the append and checks
+the cover bytes. Use `TENTURA_DIR` to select another worktree. Public DNS, live Telegram, paid completions and the
 browser consent UI are outside this test.
 
 See [transport details](internal/tentura/README.md) and [implementation log](WORKLOG.md).

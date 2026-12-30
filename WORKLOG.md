@@ -42,3 +42,35 @@
     token rotation, Field and Request search, Activity, saving and reading a
     draft, receiving a confirmation challenge, confirmed publication and
     revocation. The revoked access token received HTTP 401.
+
+## 2026-12-30 — Request photos
+
+1. Checked the Telegram adapter and the Tentura media lifecycle. The app JWT
+   image route cannot serve an MCP bearer. Replacing the complete list could
+   lose a concurrently added photo. Implemented the server changes separately
+   in Tentura on branch `feature/assistant-request-media`.
+2. Used Freehand with Alloy's RTK shim for album transport, proposal validation,
+   result cards, the server append operation and edge-case tests. Exercised
+   the Go interfaces with failing tests first. Kept caption commands separate
+   from Telegram controls and required a fresh button before downloading.
+3. Bounded image dimensions and byte counts, isolated the larger MCP response
+   allowance to cover reads, and used Go's x/image WebP decoder for conversion
+   to JPEG. Checked module integrity and built the local non-root image.
+4. Tested with a disposable PostgreSQL instance and local HTTP model fixture,
+   restarting between selection, proposal, staging and final consent. Verified
+   the request to the model excluded image bytes and Telegram file IDs.
+5. The first photo-flow mutation run caught 59 of 85 mutations. Added checks
+   for invalid metadata, capacity boundaries, upload order, incomplete staging
+   and cover selection. The follow-up caught all 85. Measured 91.2% Go statement
+   coverage across packages, maximum CRAP 9.8 and no Dryer duplicate candidates.
+6. Verified the Request cover read with authorized and unauthorized users in
+   Tentura's PostgreSQL fixture. The MCP audit reported zero problems. Replayed
+   the frozen legacy calls and checked schema compatibility. A concurrency
+   assertion initially included another test's old thumbnail cleanup. Scoped
+   that check to the current author. All 20 stage, append and replacement tests
+   passed, including overlapping writers under a database lock.
+7. Fixed the worktree integration harness's temporary import layout. Verified
+   the Go peer against the production MCP registry on a disposable database
+   with in-memory blob storage. The peer uploaded two different JPEGs, confirmed
+   the append and received the exact first photo as the cover. Live Telegram,
+   hosted inference and public deployment were outside the fixture.
