@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,7 +70,7 @@ func TestPhotoAlbumSelectionBoundaries(t *testing.T) {
 				t.Fatalf("saved pending = %#v, album = %#v", saved.Pending, saved.Photos)
 			}
 			if tc.want {
-				if !reflect.DeepEqual(saved.Photos.IDs, tc.ids) || saved.Photos.Expires.Before(before.Add(10*time.Minute)) || !strings.Contains(f.text, fmt.Sprintf("Received %d photo(s)", len(tc.ids))) {
+				if !slices.Equal(saved.Photos.IDs, tc.ids) || saved.Photos.Expires.Before(before.Add(10*time.Minute)) || !strings.Contains(f.text, fmt.Sprintf("Received %d photo(s)", len(tc.ids))) {
 					t.Fatalf("album = %#v, reply = %q", saved.Photos, f.text)
 				}
 			} else if f.text != "Send 1–10 Telegram photos." {
@@ -182,7 +182,7 @@ func TestPhotoUploadsKeepOneBasedTelegramOrder(t *testing.T) {
 			names = append(names, call.args["file"].(map[string]any)["name"].(string))
 		}
 	}
-	if !reflect.DeepEqual(names, []string{"photo-1.jpg", "photo-2.jpg"}) || !reflect.DeepEqual(f.downloads, []string{"picA", "picB"}) || f.attempts != 1 {
+	if !slices.Equal(names, []string{"photo-1.jpg", "photo-2.jpg"}) || !slices.Equal(f.downloads, []string{"picA", "picB"}) || f.attempts != 1 {
 		t.Fatalf("names = %v, downloads = %v, append attempts = %d", names, f.downloads, f.attempts)
 	}
 }
@@ -201,6 +201,7 @@ func TestPhotoUploadsRejectInvalidOrDuplicateStagedIDs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tr, f := photoEdgeTurn(t)
 			f.replies["tentura_request_media_stage"] = tc.raw
+			f.replies["tentura_request_media_append"] = `{"request_id":"B123"}`
 			p := &approval{RequestID: "B123", Proposal: agent.Proposal{Title: "My title"}, Files: tc.files}
 			if err := tr.appendPhotos(p); err != nil {
 				t.Fatal(err)
