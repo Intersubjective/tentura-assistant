@@ -23,6 +23,7 @@ const (
 	nextPage
 	remember
 	draftRequest
+	appendPhotos
 )
 
 type toolSpec struct {
@@ -164,6 +165,10 @@ func typedDecision(kind action, args string) (decision, error) {
 		return decodeDecision(args, func(v rememberArgs) decision {
 			return decision{proposal: &Proposal{Kind: "remember", Content: v.Content}}
 		})
+	case appendPhotos:
+		return decodeDecision(args, func(v photoArgs) decision {
+			return decision{proposal: &Proposal{Kind: "append_photos", RequestID: v.RequestID, Cover: v.Cover}}
+		})
 	case draftRequest:
 		return decodeDecision(args, func(v draftArgs) decision {
 			return decision{proposal: &Proposal{Kind: "draft_request", Title: v.Title, Description: v.Description}}
@@ -204,8 +209,8 @@ func readDecision(kind action, args string) (decision, error) {
 }
 
 // strictObject rejects duplicate keys, trailing JSON and non-object input before
-// schema validation. Allowed argument values are only strings or string arrays,
-// so nested objects cannot pass any tool's schema.
+// schema validation. Allowed argument values are strings, string arrays, or a
+// bounded integer cover index; nested objects cannot pass any tool's schema.
 func strictObject(raw string) (map[string]any, error) {
 	d := json.NewDecoder(strings.NewReader(raw))
 	token, err := d.Token()
@@ -247,11 +252,14 @@ func decodeMember(d *json.Decoder, obj map[string]any) error {
 	return nil
 }
 
-// Schema validation has already limited values to strings and string arrays.
+// Schema validation has already limited values to strings, string arrays, or
+// the bounded numeric cover index.
 func nonblank(value any) bool {
 	switch v := value.(type) {
 	case string:
 		return strings.TrimSpace(v) != ""
+	case float64:
+		return true // Numeric type and bounds were checked by the tool schema.
 	case []any:
 		for _, item := range v {
 			if !nonblank(item) {

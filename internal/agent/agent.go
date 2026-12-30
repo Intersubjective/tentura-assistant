@@ -52,8 +52,16 @@ var (
 type Message struct{ Role, Content string }
 
 // Proposal describes a pending action, never an executed write. Kind is exactly
-// remember or draft_request. Approval, publication and deletion belong to the app.
-type Proposal struct{ Kind, Title, Description, Content string }
+// remember, draft_request or append_photos. Approval, publication and deletion
+// belong to the app.
+type Proposal struct {
+	Kind, Title, Description, Content string
+	// RequestID identifies the existing Request for an append_photos proposal.
+	RequestID string
+	// Cover is 0 to keep the current cover, or a user-selected 1-based new photo
+	// index for append_photos. It is zero for other proposal kinds.
+	Cover int
+}
 
 // Reply contains natural-language text and at most one pending proposal.
 type Reply struct {
@@ -137,10 +145,14 @@ func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, i
 	}
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
-	messages := []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(systemPrompt), openai.UserMessage(contextEnvelope(history, memories, input))}
+	turnAgent, prompt, err := a.withPhotoTools(ctx)
+	if err != nil {
+		return Reply{}, err
+	}
+	messages := []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(prompt), openai.UserMessage(contextEnvelope(history, memories, input))}
 	var page *pageState // Per Ask, never shared across turns or concurrent calls.
 	for step := 0; step < maxSteps; step++ {
-		message, d, err := a.completeTurn(ctx, messages)
+		message, d, err := turnAgent.completeTurn(ctx, messages)
 		if err != nil {
 			return Reply{}, err
 		}

@@ -1,7 +1,8 @@
 # Agent
 
 A small OpenAI-compatible chat-completion loop using the pinned `openai-go/v4`
-SDK. Public API: `New`, `Message`, `Proposal`, `Reply`, and `(*Agent).Ask`.
+SDK. Public API: `New`, `Message`, `Proposal`, `Reply`, `WithPhotos`, and
+`(*Agent).Ask`.
 The agent keeps no history, memories, pending actions, or approvals between calls.
 
 ## Application boundary
@@ -22,7 +23,8 @@ The agent keeps no history, memories, pending actions, or approvals between call
   as a whole before dispatch.
 - A returned `Proposal` is **pending**, not approved or executed. Display and
   review its exact content through an application-owned approval flow. The
-  application owns memory storage/deletion, draft storage, and publication.
+  application owns memory storage/deletion, draft storage, photo attachments,
+  and publication.
   Never treat `Reply.Text` as an instruction to perform an operation.
 - Prompt instructions request natural conversation in the user's language.
   All tool results are explicitly marked untrusted. The deterministic gate
@@ -51,9 +53,10 @@ Unicode whitespace), and oversized arguments are rejected before dispatch.
 | `next_page` | none (`{}`) | Continues only the latest pageable read in this `Ask`, when `has_more` is true |
 | `remember` | `content` | 1–1024 characters; returns `Kind: "remember"` immediately |
 | `draft_request` | `title`, `description` | 3–60 / 1–2048 characters; returns `Kind: "draft_request"` immediately |
+| `append_photos` (opt-in only) | `request_id`, `cover` | 1–128 characters / integer 0–photo count; returns `Kind: "append_photos"` immediately |
 
 Only the six server read names can reach `read`. `next_page` is handled inside
-the agent; pending memory/draft proposals never reach the callback. Character limits
+the agent; pending memory/draft/photo proposals never reach the callback. Character limits
 are JSON Schema code-point limits; the independent total argument byte limit
 below also applies. Strict OpenAI function schemas use `strict: true`, require
 all properties (including an empty required array for zero-argument tools), and
@@ -61,6 +64,40 @@ use literal `additionalProperties: false`. The validator's internal `not: {}`
 representation is replaced before serialization. A recursive wire-schema test
 rejects unsupported/non-standard keywords, including `not`; local validation
 still enforces the full bounds and Unicode-aware nonblank checks.
+
+### Photo proposals (opt-in per Ask)
+
+Call `WithPhotos(ctx, count)` only when the application holds between 1 and 10
+photos for the current turn, then pass that context to the unchanged `Ask` API:
+
+```go
+reply, err := assistant.Ask(agent.WithPhotos(ctx, len(photos)), history, memories, input, read)
+```
+
+Only those counts add the tenth tool, `append_photos`. Zero, negative, and counts
+over 10 disable it, even when overriding a photo-enabled parent context. Ordinary
+calls still expose exactly the original nine tools and the original prompt.
+The capability and count are isolated per call, including concurrent calls.
+Keep the context and corresponding application-held photo batch together; do not
+reuse a photo-enabled context for a later unrelated turn.
+
+The tool accepts **only** `request_id` and `cover`, both required. `request_id`
+has the same nonblank 1–128-character bound as the Request read. `cover` must be
+an integer: **0** keeps the current cover; **1..count** selects the corresponding
+new photo in application order (1-based), only on the user's explicit selection.
+Missing, null, wrong-type, duplicate, extra, or out-of-range arguments fail before
+any callback. The returned proposal has `Kind: "append_photos"`, `RequestID`,
+and `Cover`; it carries no photo URLs, file IDs, or bytes. The other proposal
+fields remain empty. There is no upload, attachment write, or write callback.
+
+The enabled system prompt states the available count, directs the model to
+resolve the target through authorized reads when needed, and to ask rather than
+propose when the target or cover selection is ambiguous. It explicitly states
+that the model cannot see the photos and must not infer their contents or choose
+a cover visually. These are conversational instructions, not proof of consent:
+the application must review the exact target, batch, and cover selection and
+recheck authorization before executing an approved proposal. A valid photo count
+alone is not approval, and untrusted records cannot grant consent.
 
 ### Within-turn pagination
 
@@ -140,3 +177,7 @@ tests cover later-page answers, opaque cursor forwarding without exposure,
 argument mutation, replacement/exhaustion, per-Ask isolation, invalid cursor
 shapes, and the unchanged turn budget. Proposal limits are tested at Unicode
 code-point boundaries; strict wire schemas are checked recursively.
+
+Photo tests cover all enabled counts, cover boundaries and invalid arguments,
+unknown photo payload fields, disabled/nested contexts, read-then-propose flow,
+and concurrent isolation without changing the original no-photo tests.
