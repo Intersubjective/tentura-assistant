@@ -1,0 +1,16 @@
+# Overlay for Tentura's compose.prod.yaml. Paths are relative to that file.
+services:
+  assistant:
+    image: ${ASSISTANT_IMAGE:-ghcr.io/intersubjective/tentura-assistant:latest}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [frontend, backend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - ${ASSISTANT_ENV_FILE:-/etc/tentura/assistant.env}
+    environment:
+      LISTEN_ADDR: "0.0.0.0:8081"

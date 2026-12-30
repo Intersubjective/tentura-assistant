@@ -67,6 +67,58 @@ instead of `POSTGRES_PASSWORD`. Give the application its own database and
 migration rights. Use TLS for remote databases. `LISTEN_ADDR` defaults to
 `127.0.0.1:8081`. The callback server expects TLS termination at the proxy.
 
+## Run alongside Tentura
+
+On pushes to `main`, CI publishes the tested Linux amd64 image to
+`ghcr.io/intersubjective/tentura-assistant` with `sha-<full commit SHA>` and
+`latest` tags. Set `ASSISTANT_IMAGE` to the full image name with a digest
+for a reproducible deployment. Keep one polling replica across server upgrades.
+
+Use [compose.tentura.yaml](compose.tentura.yaml) as an overlay on Tentura's
+production Compose project. Enable Tentura's MCP and OAuth routes with
+`AGENT_API_ENABLED=true`. The assistant reaches PostgreSQL on the internal
+backend network and external HTTPS services on the frontend network. It
+publishes no host ports. The standalone Compose instructions above are
+independent of this setup.
+
+1. In the existing cluster, open an administrative psql session with
+   `docker compose -f compose.prod.yaml exec postgres psql -U postgres`.
+   Run once, entering a fresh URL-safe password at the prompt.
+
+   ```sql
+   CREATE ROLE tentura_assistant LOGIN;
+   \password tentura_assistant
+   CREATE DATABASE tentura_assistant OWNER tentura_assistant;
+   REVOKE ALL ON DATABASE tentura_assistant FROM PUBLIC;
+   ```
+
+   Give this login no grants on Tentura's data. Check any existing grants
+   to PUBLIC in other databases, since a separate database alone does
+   not prevent access through those grants.
+2. Create a private file `/etc/tentura/assistant.env` (mode 0600) from
+   `.env.example`. Fill the bot, origin, model and state key settings as
+   above. Replace the entire `POSTGRES_PASSWORD` line with the following,
+   substituting the assistant role password.
+
+   ```dotenv
+   DATABASE_URL=postgres://tentura_assistant:PASSWORD@postgres:5432/tentura_assistant?sslmode=disable
+   ```
+
+3. Merge the overlay's `services.assistant` entry into the deployment's
+   `compose.override.yaml`. If that file does not exist, copy the overlay
+   there. Tentura's deploy script preserves this file and replaces
+   `compose.prod.yaml`. Run from the deployment directory.
+
+   ```sh
+   docker compose -f compose.prod.yaml -f compose.override.yaml pull assistant
+   docker compose -f compose.prod.yaml -f compose.override.yaml up -d --no-deps assistant
+   ```
+
+4. Route the assistant's dedicated HTTPS hostname through the existing
+   proxy to `assistant:8081` with the callback protections above. Check
+   `/healthz` after startup. Include the assistant database in backups
+   and keep a separate backup of `STATE_KEY`.
+
 ## What gets saved
 
 | Command | Effect |

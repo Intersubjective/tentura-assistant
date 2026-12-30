@@ -29,9 +29,16 @@ jobs:
       - run: test -z "$(gofmt -l cmd internal)"
       - run: go mod download && go mod verify && go mod tidy -diff
       - run: go vet ./...
+      - name: Provision a separate database with an unprivileged owner
+        run: |
+          docker exec -i ${{ job.services.db.id }} psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE tentura_assistant LOGIN PASSWORD 'testonly';
+          CREATE DATABASE tentura_assistant OWNER tentura_assistant;
+          REVOKE ALL ON DATABASE tentura_assistant FROM PUBLIC;
+          SQL
       - run: go test -race -count=1 ./...
         env:
-          TEST_DATABASE_URL: postgres://postgres:localtest@127.0.0.1:${{ job.services.db.ports['5432'] }}/postgres?sslmode=disable
+          TEST_DATABASE_URL: postgres://tentura_assistant:testonly@127.0.0.1:${{ job.services.db.ports['5432'] }}/tentura_assistant?sslmode=disable
       - name: Build and check the runtime image
         run: |
           rootfs="$RUNNER_TEMP/rootfs"
