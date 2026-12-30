@@ -238,10 +238,15 @@ func (c *Client) Call(ctx context.Context, accessToken, tool string, args map[st
 	if !validBearer(accessToken) || strings.TrimSpace(tool) == "" {
 		return nil, errInput
 	}
+	limit := int64(1 << 20)
+	if tool == "tentura_request_cover" {
+		// A 10 MiB photo appears in both structuredContent and the JSON text fallback.
+		limit = 28 << 20
+	}
 	trans, err := transport.NewStreamableHTTP(c.origin+"/mcp",
 		transport.WithHTTPBasicClient(c.http),
 		transport.WithHTTPHeaders(map[string]string{"Authorization": "Bearer " + accessToken, "MCP-Protocol-Version": legacyVersion}),
-		transport.WithHTTPMaxMessageBytes(1<<20),
+		transport.WithHTTPMaxMessageBytes(limit),
 		transport.WithHTTPLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
 	)
 	if err != nil {

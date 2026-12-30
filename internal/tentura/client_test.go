@@ -451,3 +451,32 @@ func TestRevokedRefreshIsDistinguishable(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOnlyCoverAcceptsLargeImageResponses(t *testing.T) {
+	payload := strings.Repeat("A", 2<<20)
+	c, _ := localClient(t, func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "initialize":
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"Tentura","version":"1"}}}`, req.ID)
+		case "tools/call":
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"structuredContent":{"base64":"%s"},"content":[]}}`, req.ID, payload)
+		default:
+			w.WriteHeader(202)
+		}
+	})
+	if _, err := c.Call(t.Context(), "access", "tentura_request_get", nil); err == nil {
+		t.Fatal("ordinary tool accepted oversized data")
+	}
+	if b, err := c.Call(t.Context(), "access", "tentura_request_cover", nil); err != nil || len(b) < len(payload) {
+		t.Fatal("cover", err)
+	}
+}
