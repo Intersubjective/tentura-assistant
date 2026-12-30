@@ -25,7 +25,7 @@ import (
 
 const (
 	maxSteps         = 6
-	maxInputBytes    = 8192
+	MaxInputBytes    = 8192
 	maxTextBytes     = 16384
 	maxToolBytes     = 32768
 	maxResponseBytes = 262144
@@ -173,7 +173,7 @@ func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, i
 }
 
 func (a *Agent) validInput(ctx context.Context, input string) bool {
-	return a != nil && a.model != "" && len(a.tools) == 9 && ctx != nil && strings.TrimSpace(input) != "" && len(input) <= maxInputBytes && utf8.ValidString(input)
+	return a != nil && a.model != "" && len(a.tools) == 9 && ctx != nil && strings.TrimSpace(input) != "" && len(input) <= MaxInputBytes && utf8.ValidString(input)
 }
 
 func (a *Agent) completeTurn(ctx context.Context, messages []openai.ChatCompletionMessageParamUnion) (openai.ChatCompletionMessage, decision, error) {

@@ -37,6 +37,8 @@ type assistant interface {
 	Ask(context.Context, []agent.Message, []string, string, func(context.Context, string, map[string]any) (json.RawMessage, error)) (agent.Reply, error)
 }
 type App struct {
+	downloadVoice            func(context.Context, string) ([]byte, error)
+	transcribe               func(context.Context, []byte, int) (string, error)
 	db                       repository
 	bot                      messenger
 	api                      remote
@@ -121,6 +123,9 @@ Send photos with a caption like “Add these to my garden Request, use #1 as cov
 
 func (t *turn) handle(e telegram.Event) error {
 	text := strings.TrimSpace(e.Text)
+	if e.Voice != nil {
+		return t.voice(e.Voice)
+	}
 	if e.Photos != nil {
 		return t.receivePhotos(e.Photos.FileIDs, text)
 	}
@@ -132,7 +137,7 @@ func (t *turn) handleText(e telegram.Event, text string) error {
 	case e.Callback != "":
 		return t.decide(e.Callback)
 	case text == "/help":
-		return t.say(help)
+		return t.showHelp()
 	case text == "/disconnect":
 		return t.disconnect()
 	case strings.HasPrefix(text, "/start "):
@@ -153,7 +158,7 @@ func (t *turn) command(text string) error {
 	case strings.HasPrefix(text, "/forget "):
 		return t.forget(strings.TrimSpace(text[8:]))
 	case text == "" || strings.HasPrefix(text, "/"):
-		return t.say(help)
+		return t.showHelp()
 	default:
 		return t.ask(text)
 	}
@@ -182,7 +187,33 @@ func (t *turn) forget(s string) error {
 	return t.clear()
 }
 
-func (t *turn) ask(text string) error {
+func (a *App) EnableVoice(download func(context.Context, string) ([]byte, error), transcribe func(context.Context, []byte, int) (string, error)) {
+	a.downloadVoice, a.transcribe = download, transcribe
+}
+
+func (t *turn) showHelp() error {
+	if t.transcribe != nil {
+		return t.say(help + "\nVoice notes up to 5 minutes are sent to Cloudflare for transcription.")
+	}
+	return t.say(help)
+}
+
+func (t *turn) voice(v *telegram.Voice) error {
+	if t.transcribe == nil {
+		return t.say("Voice is unavailable. Please send text.")
+	}
+	if t.Token.Access == "" {
+		return t.start()
+	}
+	if v.Seconds < 0 || v.Seconds > 300 || v.Bytes < 0 || v.Bytes > telegram.MaxMediaBytes {
+		return t.say("Send a voice note up to 5 minutes and 5 MiB.")
+	}
+	return t.question("", v)
+}
+
+func (t *turn) ask(text string) error { return t.question(text, nil) }
+
+func (t *turn) question(text string, v *telegram.Voice) error {
 	if time.Since(t.Window) >= time.Hour {
 		t.Window = time.Now()
 		t.Questions = 0
@@ -194,6 +225,25 @@ func (t *turn) ask(text string) error {
 	t.Pending = nil
 	if err := t.save(); err != nil {
 		return err
+	}
+	if v != nil {
+		if err := t.ensureAccess(t.ctx); err != nil {
+			return err
+		}
+		audio, err := t.downloadVoice(t.ctx, v.FileID)
+		if err != nil {
+			return t.say("Could not read the voice note. Please send Ogg Opus or text.")
+		}
+		text, err = t.transcribe(t.ctx, audio, v.Seconds)
+		if err != nil {
+			return t.say("Could not transcribe the voice note. Please retry or send text.")
+		}
+		if len(text) > agent.MaxInputBytes {
+			return t.say("Transcript too long. Please split your voice note.")
+		}
+		if err = t.say("Transcript: " + text); err != nil {
+			return err
+		}
 	}
 	return t.respond(text)
 }

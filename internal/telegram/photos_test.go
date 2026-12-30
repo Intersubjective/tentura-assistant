@@ -452,3 +452,35 @@ func TestPhotoSelectsLargestVariantRegardlessOfOrder(t *testing.T) {
 		t.Fatalf("photo=%#v", e)
 	}
 }
+
+func TestPrivateVoiceAndBoundedDownload(t *testing.T) {
+	var update models.Update
+	if err := json.Unmarshal([]byte(`{"message":{"chat":{"id":42,"type":"private"},"from":{"id":42},"voice":{"file_id":"id","duration":5,"file_size":42}}}`), &update); err != nil {
+		t.Fatal(err)
+	}
+	e, ok := messageEvent(update.Message)
+	if !ok || e.User != 42 || e.Voice == nil || *e.Voice != (Voice{"id", 5, 42}) {
+		t.Fatal(e)
+	}
+	update.Message.Chat.Type = models.ChatTypeGroup
+	if _, ok := messageEvent(update.Message); ok {
+		t.Fatal("group accepted")
+	}
+	for _, tc := range []struct {
+		path, data   string
+		size, status int
+		ok           bool
+	}{
+		{"voice/file.oga", "OggS...OpusHead", 15, 200, true},
+		{"../unsafe", "OggS...OpusHead", 15, 200, false},
+		{"voice/file.oga", "OggS...OpusHead", MaxMediaBytes + 1, 200, false},
+		{"voice/file.oga", "bad", 3, 200, false},
+		{"voice/file.oga", "OggS...OpusHead", 15, 302, false},
+	} {
+		bot, _ := downloadBot(t, tc.path, tc.size, tc.status, []byte(tc.data))
+		data, err := bot.DownloadVoice(t.Context(), "id")
+		if (err == nil) != tc.ok || tc.ok && string(data) != tc.data {
+			t.Error(tc, err)
+		}
+	}
+}

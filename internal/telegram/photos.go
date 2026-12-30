@@ -16,63 +16,80 @@ import (
 	"github.com/go-telegram/bot/models"
 )
 
-const maxPhotoBytes = 5 << 20
+const MaxMediaBytes = 5 << 20
+const maxPhotoBytes = MaxMediaBytes
 
 // DownloadPhoto resolves a Telegram file ID and downloads a JPEG of at most
 // 5 MiB. Only Telegram's fixed HTTPS file endpoint is used; redirects, unsafe
 // file paths, and arbitrary response text are never followed or exposed.
 func (b *Bot) DownloadPhoto(ctx context.Context, fileID string) ([]byte, error) {
+	data, err := b.downloadFile(ctx, fileID)
+	if err == nil && !validJPEG(data) {
+		return nil, errors.New("telegram: invalid JPEG")
+	}
+	return data, err
+}
+
+func (b *Bot) DownloadVoice(ctx context.Context, fileID string) ([]byte, error) {
+	data, err := b.downloadFile(ctx, fileID)
+	if err == nil && (!bytes.HasPrefix(data, []byte("OggS")) || !bytes.Contains(data[:min(len(data), 512)], []byte("OpusHead"))) {
+		return nil, errors.New("telegram: expected Ogg Opus")
+	}
+	return data, err
+}
+
+func (b *Bot) downloadFile(ctx context.Context, fileID string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(fileID) == "" {
-		return nil, errors.New("telegram: photo file ID is required")
+		return nil, errors.New("telegram: media file ID is required")
 	}
-	path, err := b.photoPath(ctx, fileID)
+	path, err := b.filePath(ctx, fileID)
 	if err != nil {
 		return nil, err
 	}
-	return b.downloadPhoto(ctx, path)
+	return b.downloadMedia(ctx, path)
 }
 
-func (b *Bot) photoPath(ctx context.Context, fileID string) (string, error) {
+func (b *Bot) filePath(ctx context.Context, fileID string) (string, error) {
 	file, err := b.api.GetFile(ctx, &tgbot.GetFileParams{FileID: fileID})
 	if err != nil || file == nil {
-		return "", photoError(ctx, "get photo failed")
+		return "", photoError(ctx, "get media failed")
 	}
-	if file.FileSize < 0 || file.FileSize > maxPhotoBytes || !safePhotoPath(file.FilePath) {
-		return "", errors.New("telegram: invalid photo metadata")
+	if file.FileSize < 0 || file.FileSize > MaxMediaBytes || !safePhotoPath(file.FilePath) {
+		return "", errors.New("telegram: invalid media metadata")
 	}
 	return file.FilePath, nil
 }
 
-func (b *Bot) downloadPhoto(ctx context.Context, path string) ([]byte, error) {
+func (b *Bot) downloadMedia(ctx context.Context, path string) ([]byte, error) {
 	endpoint := "https://api.telegram.org/file/bot" + url.PathEscape(b.token) + "/" + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, errors.New("telegram: invalid photo request")
+		return nil, errors.New("telegram: invalid media request")
 	}
 	// Copy rather than mutate the shared client; callers may download concurrently.
 	client := *b.downloadClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(req)
 	if err != nil {
-		return nil, photoError(ctx, "download photo failed")
+		return nil, photoError(ctx, "download media failed")
 	}
 	defer response.Body.Close()
-	return readPhoto(ctx, response)
+	return readMedia(ctx, response)
 }
 
-func readPhoto(ctx context.Context, response *http.Response) ([]byte, error) {
-	if response.StatusCode != http.StatusOK || response.ContentLength > maxPhotoBytes {
-		return nil, errors.New("telegram: invalid photo response")
+func readMedia(ctx context.Context, response *http.Response) ([]byte, error) {
+	if response.StatusCode != http.StatusOK || response.ContentLength > MaxMediaBytes {
+		return nil, errors.New("telegram: invalid media response")
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, maxPhotoBytes+1))
+	data, err := io.ReadAll(io.LimitReader(response.Body, MaxMediaBytes+1))
 	if err != nil {
-		return nil, photoError(ctx, "read photo failed")
+		return nil, photoError(ctx, "read media failed")
 	}
-	if !validJPEG(data) {
-		return nil, errors.New("telegram: photo must be a JPEG of at most 5 MiB")
+	if len(data) == 0 || len(data) > MaxMediaBytes {
+		return nil, errors.New("telegram: invalid media size")
 	}
 	return data, nil
 }

@@ -25,7 +25,13 @@ type Album struct {
 	FileIDs []string
 }
 
-// Event contains text, a photo album with Text as its caption, or Callback data.
+type Voice struct {
+	FileID  string
+	Seconds int
+	Bytes   int64
+}
+
+// Event contains text, voice, a photo album with Text as its caption, or Callback data.
 // Captions are passed literally; command interpretation belongs to the caller.
 // ID is the first Telegram update ID, not the message ID. User is a verified
 // private-chat sender.
@@ -36,6 +42,7 @@ type Event struct {
 	Text     string
 	Callback string
 	Photos   *Album
+	Voice    *Voice
 }
 
 // Button is an inline keyboard button. Exactly one of Data or URL must be set.
@@ -187,6 +194,9 @@ func messageEvent(message *models.Message) (Event, bool) {
 			return Event{}, false
 		}
 		return Event{User: message.From.ID, Text: message.Caption, Photos: &Album{FileIDs: []string{fileID}}}, true
+	}
+	if v := message.Voice; v != nil && v.FileID != "" {
+		return Event{User: message.From.ID, Voice: &Voice{FileID: v.FileID, Seconds: v.Duration, Bytes: v.FileSize}}, true
 	}
 	if message.Text == "" || message.Document != nil {
 		return Event{}, false

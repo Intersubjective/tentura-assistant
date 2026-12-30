@@ -7,7 +7,32 @@ Tentura's public MCP interface and keeps its own small encrypted PostgreSQL stor
 Try “Who in my circle has worked with solar panels?”, “What needs my attention?”,
 “Remember that I am building a house in Portugal”, or “Draft a Request for help
 with the roof”. The model is prompted to use your language. Bot controls are in
-English. Use a private Telegram chat. The bot accepts text and photos.
+English. Use a private Telegram chat. The bot accepts text, photos and optional voice notes.
+
+## Voice notes and concurrency
+
+To enable voice, set both `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`
+in the service environment and recreate the assistant container. Use the
+[Workers AI token template](https://developers.cloudflare.com/workers-ai/get-started/rest-api/)
+scoped to the intended account. Leave both blank to disable voice.
+
+After connecting, send a Telegram Ogg Opus voice note (up to 5 minutes
+according to Telegram and 5 MiB). You can also dictate instructions after
+sending photos. The assistant sends the audio directly to Cloudflare Workers AI
+Whisper Large V3 Turbo for automatic language detection and transcription.
+It keeps audio in memory only. The transcript appears in Telegram and follows
+the usual model and chat history rules. Check names and numbers before
+approving actions. Voice cannot invoke slash commands or press approval buttons.
+Transcription attempts count toward the hourly question limit even on failure
+and replace pending approvals. Transcripts over 8192 UTF-8 bytes require a
+shorter message. Logs include reported audio seconds, elapsed milliseconds,
+HTTP status and outcome.
+
+One polling replica runs up to eight chats concurrently, including at most
+four voice turns. Messages, albums and buttons stay ordered within a chat.
+The in-memory backlog holds up to 128 events before applying backpressure.
+Queued turns can be lost on restart. The 90-second turn timeout starts on
+dispatch and includes the transcription call (up to 30 seconds).
 
 ## Request photos
 

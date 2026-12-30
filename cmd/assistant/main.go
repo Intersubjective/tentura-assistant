@@ -14,13 +14,13 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/Intersubjective/tentura-assistant/internal/agent"
 	"github.com/Intersubjective/tentura-assistant/internal/app"
 	"github.com/Intersubjective/tentura-assistant/internal/store"
+	"github.com/Intersubjective/tentura-assistant/internal/stt"
 	"github.com/Intersubjective/tentura-assistant/internal/telegram"
 	"github.com/Intersubjective/tentura-assistant/internal/tentura"
 )
@@ -28,6 +28,7 @@ import (
 type config struct {
 	bot, public, issuer, base, apiKey, model, dsn, addr string
 	key                                                 []byte
+	voice                                               *stt.Client
 }
 
 func validOrigin(raw string) bool {
@@ -53,41 +54,18 @@ func load() (config, error) {
 		return c, errors.New("STATE_KEY must encode 32 bytes as base64")
 	}
 	c.key = key
+	account, token := strings.TrimSpace(os.Getenv("CLOUDFLARE_ACCOUNT_ID")), strings.TrimSpace(os.Getenv("CLOUDFLARE_API_TOKEN"))
+	if account != "" || token != "" {
+		c.voice, err = stt.New(account, token)
+		if err != nil {
+			return c, err
+		}
+	}
 	c.addr = os.Getenv("LISTEN_ADDR")
 	if c.addr == "" {
 		c.addr = "127.0.0.1:8081"
 	}
 	return c, nil
-}
-
-// A bounded set of serial queues preserves chat order and applies backpressure.
-
-func workers(ctx context.Context, handle func(context.Context, telegram.Event)) (func(context.Context, telegram.Event), func()) {
-	var queues [8]chan telegram.Event
-	var wg sync.WaitGroup
-	for i := range queues {
-		q := make(chan telegram.Event, 16)
-		queues[i] = q
-		wg.Go(func() {
-			for e := range q {
-				if ctx.Err() != nil {
-					return
-				}
-				handle(ctx, e)
-			}
-		})
-	}
-	return func(ctx context.Context, e telegram.Event) {
-			select {
-			case queues[uint64(e.User)%uint64(len(queues))] <- e:
-			case <-ctx.Done():
-			}
-		}, func() {
-			for _, q := range queues {
-				close(q)
-			}
-			wg.Wait()
-		}
 }
 
 func run(ctx context.Context, c config) error {
@@ -117,6 +95,9 @@ func runConnected(ctx context.Context, c config, bot *telegram.Bot, username str
 	}
 	defer db.Close()
 	a := app.New(db, bot, api, model, c.public, c.issuer, username)
+	if c.voice != nil {
+		a.EnableVoice(bot.DownloadVoice, c.voice.Transcribe)
+	}
 	listener, err := net.Listen("tcp", c.addr)
 	if err != nil {
 		return errors.New("cannot bind LISTEN_ADDR")

@@ -47,7 +47,7 @@ func TestIndependentChatsStayOrdered(t *testing.T) {
 	})
 	enqueue(ctx, telegram.Event{User: 1, ID: 1})
 	enqueue(ctx, telegram.Event{User: 1, ID: 2})
-	enqueue(ctx, telegram.Event{User: 2, ID: 3})
+	enqueue(ctx, telegram.Event{User: 9, ID: 3})
 	if <-done != 3 || ctx.Err() != nil {
 		t.Fatal("blocked other chat or reordered same chat")
 	}
@@ -120,5 +120,41 @@ func TestStartRequiresConfig(t *testing.T) {
 	t.Setenv("TELEGRAM_TOKEN", "")
 	if start() == nil {
 		t.Fatal("missing Telegram token accepted")
+	}
+}
+
+func TestVoiceBurstReservesTextCapacity(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	release := make(chan struct{})
+	started := make(chan int64, 10)
+	enqueue, wait := workers(ctx, func(ctx context.Context, e telegram.Event) {
+		started <- e.ID
+		if e.Voice != nil {
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+	})
+	for i := int64(1); i <= maxVoiceTurns+1; i++ {
+		enqueue(ctx, telegram.Event{User: i, ID: i, Voice: &telegram.Voice{}})
+	}
+	enqueue(ctx, telegram.Event{User: maxVoiceTurns + 1, ID: 20, Text: "after voice"})
+	enqueue(ctx, telegram.Event{User: 99, ID: 21, Text: "independent"})
+	for range maxVoiceTurns + 1 {
+		select {
+		case id := <-started:
+			if id > maxVoiceTurns && id != 21 {
+				t.Fatal("voice limit or order violated", id)
+			}
+		case <-ctx.Done():
+			t.Fatal("starved text")
+		}
+	}
+	close(release)
+	wait()
+	if <-started != maxVoiceTurns+1 || <-started != 20 {
+		t.Fatal("voice overtaken")
 	}
 }
