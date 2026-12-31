@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,22 +47,42 @@ func (b *browser) request(path string, data any) ([]byte, string, error) {
 			body = string(raw)
 		}
 	}
-	req, err := http.NewRequest(method, origin+path, strings.NewReader(body))
-	if err != nil {
-		return nil, "", errors.New("bad QA request")
+	for {
+		req, err := http.NewRequest(method, origin+path, strings.NewReader(body))
+		if err != nil {
+			return nil, "", errors.New("bad QA request")
+		}
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", kind)
+		res, err := b.Do(req)
+		if err != nil {
+			return nil, "", errors.New("dev connection failed")
+		}
+		if res.StatusCode == http.StatusTooManyRequests {
+			delay := retryAfter(res.Header.Get("Retry-After"), time.Now())
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
+			res.Body.Close()
+			time.Sleep(delay)
+			continue
+		}
+		if res.StatusCode >= 400 {
+			res.Body.Close()
+			return nil, "", fmt.Errorf("%s: HTTP %d", req.URL.Path, res.StatusCode)
+		}
+		raw, err := io.ReadAll(io.LimitReader(res.Body, 2<<20))
+		res.Body.Close()
+		return raw, res.Header.Get("Location"), err
 	}
-	req.Header.Set("Origin", origin)
-	req.Header.Set("Content-Type", kind)
-	res, err := b.Do(req)
-	if err != nil {
-		return nil, "", errors.New("dev connection failed")
+}
+
+func retryAfter(value string, now time.Time) time.Duration {
+	if seconds, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && seconds >= 0 {
+		return time.Duration(seconds) * time.Second
 	}
-	defer res.Body.Close()
-	if res.StatusCode >= 400 {
-		return nil, "", fmt.Errorf("%s: HTTP %d", req.URL.Path, res.StatusCode)
+	if at, err := http.ParseTime(value); err == nil && at.After(now) {
+		return at.Sub(now)
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 2<<20))
-	return raw, res.Header.Get("Location"), err
+	return time.Second
 }
 
 func (b *browser) register() (*tentura.Client, error) {
