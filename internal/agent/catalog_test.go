@@ -48,7 +48,7 @@ func TestSelectOnlyGrantedReads(t *testing.T) {
 		}
 		return json.RawMessage(`{}`), nil
 	})
-	if err != nil || reads != 2 {
+	if err != nil || reads != 1 {
 		t.Fatal(err, reads)
 	}
 	view := a.withCatalog(list)

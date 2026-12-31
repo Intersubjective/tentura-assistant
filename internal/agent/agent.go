@@ -169,6 +169,9 @@ func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, i
 	}
 	prompt += "\nDefault reply language: " + lang + ". If the current input is written in another language, answer in that language, including explanations of failures."
 	messages := []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(prompt), openai.UserMessage(contextEnvelope(history, memories, input))}
+	if read != nil {
+		read = oncePerRead(read)
+	}
 	var page *pageState // Per Ask, never shared across turns or concurrent calls.
 	for step := 0; step < maxSteps; step++ {
 		message, d, err := turnAgent.completeTurn(ctx, messages)

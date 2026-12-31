@@ -228,7 +228,7 @@ func TestBoundsAndErrors(t *testing.T) {
 			reads++
 			return json.RawMessage(`{}`), nil
 		})
-		if err != errLimit || requests != maxSteps || reads != maxSteps-1 {
+		if err != errLimit || requests != maxSteps || reads != 1 {
 			t.Fatalf("err=%v requests=%d reads=%d", err, requests, reads)
 		}
 	})

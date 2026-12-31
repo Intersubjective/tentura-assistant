@@ -34,3 +34,21 @@ func TestLoadingABuiltInNameKeepsTheSelection(t *testing.T) {
 		t.Fatal(d, err)
 	}
 }
+
+func TestReadReuseAcrossPages(t *testing.T) {
+	calls := 0
+	read := oncePerRead(func(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {
+		calls++
+		return json.RawMessage(`{"items":[2],"nextCursor":"loop"}`), nil
+	})
+	d := decision{readName: "tentura_people_list", args: map[string]any{"limit": 2}}
+	got := collectPages(t.Context(), d, json.RawMessage(`{"items":[1],"nextCursor":"loop"}`), read)
+	if string(got) != `{"items":[1,2],"nextCursor":"loop"}` {
+		t.Fatal(string(got))
+	}
+	_, _ = read(t.Context(), d.readName, map[string]any{"cursor": "loop", "limit": float64(2)})
+	_, _ = read(t.Context(), d.readName, map[string]any{"cursor": "other", "limit": 2})
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+}

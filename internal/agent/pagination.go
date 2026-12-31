@@ -92,11 +92,13 @@ func collectPages(ctx context.Context, d decision, first json.RawMessage, read r
 		return first
 	}
 	result := first
+	visited := map[string]bool{}
 	for page := 1; page < maxListPages; page++ {
 		cursor, _ := merged["nextCursor"].(string)
-		if strings.TrimSpace(cursor) == "" || len(cursor) > maxCursorBytes {
+		if visited[cursor] || strings.TrimSpace(cursor) == "" || len(cursor) > maxCursorBytes {
 			break
 		}
+		visited[cursor] = true
 		args := maps.Clone(d.args)
 		args["cursor"] = cursor
 		raw, err := read(ctx, d.readName, args)
@@ -136,4 +138,36 @@ func decodeObject(raw json.RawMessage) (map[string]any, bool) {
 		return nil, false
 	}
 	return object, true
+}
+
+// oncePerRead belongs to one Ask (never shared across users or approvals).
+// Cache below collection so automatic pages and next_page also share reads.
+func oncePerRead(read readFunc) readFunc {
+	type key struct{ name, args string }
+	type response struct {
+		raw json.RawMessage
+		err error
+	}
+	seen := make(map[key]response)
+	return func(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(args) // deterministic map order after gate normalization
+		if err != nil {
+			return nil, errTool
+		}
+		k := key{name, string(encoded)}
+		if r, ok := seen[k]; ok {
+			return r.raw, r.err
+		}
+		raw, err := read(ctx, name, args)
+		if len(raw) > maxToolBytes {
+			// Preserve the oversized signal for the smaller-page fallback, not the payload.
+			seen[k] = response{make(json.RawMessage, maxToolBytes+1), err}
+		} else {
+			seen[k] = response{bytes.Clone(raw), err}
+		}
+		return raw, err
+	}
 }
