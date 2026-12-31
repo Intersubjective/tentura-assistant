@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/jpeg"
 	_ "image/png"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -69,7 +70,7 @@ func (c *cards) collect(name string, raw json.RawMessage) {
 
 // sendCards is optional enrichment after the text reply succeeds. Every fetch
 // and send shares one deadline, and neither operation is retried.
-func (t *turn) sendCards() {
+func (t *turn) sendCards(reply string) {
 	bot, ok := t.bot.(interface {
 		SendPhoto(context.Context, int64, []byte, string) error
 	})
@@ -79,6 +80,11 @@ func (t *turn) sendCards() {
 	ctx, cancel := context.WithTimeout(t.ctx, cardTimeBudget)
 	defer cancel()
 	for _, card := range t.cards {
+		// Search can return unrelated hits. Require a whole title in the
+		// delivered answer, not just a substring of a different word.
+		if !regexp.MustCompile(`(?i)(^|[^\pL\pN])` + regexp.QuoteMeta(card.title) + `($|[^\pL\pN])`).MatchString(reply) {
+			continue
+		}
 		if ctx.Err() != nil {
 			return
 		}

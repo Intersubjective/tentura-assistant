@@ -314,7 +314,7 @@ func (t *turn) respond(text string) error {
 	if err := t.say(reply.Text); err != nil {
 		return err
 	}
-	t.sendCards()
+	t.sendCards(reply.Text)
 	return nil
 }
 

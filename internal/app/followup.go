@@ -49,6 +49,7 @@ func (t *turn) askModel(ctx context.Context, input string) (agent.Reply, error) 
 	ctx = agent.WithRecent(ctx, slices.Clone(t.Recent))
 	reply, err := t.model.Ask(ctx, withoutNotes(t.History), t.Memories, input, t.modelRead)
 	if err == nil {
+		reply.Text = t.plainReply(reply.Text)
 		t.focusReply(reply.Text, reply.Proposal)
 	}
 	if err == nil && reply.Proposal == nil && copiedNote(reply.Text) {

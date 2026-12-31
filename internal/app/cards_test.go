@@ -26,7 +26,7 @@ func TestCardsCollectOnlyVisibleSearchResultsAndFirstFive(t *testing.T) {
 	c.collect("tentura_request_search", json.RawMessage(`{"items":[{"id":"a","title":{"text":"later duplicate"}},{"id":"b","title":{"text":"Second"}},{"id":"c","title":{"text":"Third"}},{"id":"d","title":{"text":"Fourth"}},{"id":"e","title":{"text":"Fifth"}},{"id":"f","title":{"text":"Sixth"}}]}`))
 	tr, api, bot := cardTestTurn(t)
 	tr.cards = c
-	tr.sendCards()
+	tr.sendCards("First <b>title</b> Second Third Fourth Fifth")
 	if !reflect.DeepEqual(api.ids, []string{"a", "b", "c", "d", "e"}) {
 		t.Fatalf("cover requests = %v", api.ids)
 	}
@@ -49,7 +49,7 @@ func TestCardsIgnoreMalformedAndUnsuccessfulResults(t *testing.T) {
 		t.Run(raw, func(t *testing.T) {
 			tr, api, _ := cardTestTurn(t)
 			tr.cards.collect("tentura_request_search", json.RawMessage(raw))
-			tr.sendCards()
+			tr.sendCards("A B C")
 			if len(api.ids) != 0 {
 				t.Fatalf("unexpected calls: %v", api.ids)
 			}
@@ -83,7 +83,7 @@ func TestCardsValidateCoversAndContinueAfterFailures(t *testing.T) {
 				api.response = tc.response(api.image)
 			}
 			tr.cards.collect("tentura_request_search", json.RawMessage(`{"items":[{"id":"a","title":{"text":"A"}}]}`))
-			tr.sendCards()
+			tr.sendCards("A B C")
 			if len(bot.photos) != tc.want {
 				t.Fatalf("sent %d photos, want %d", len(bot.photos), tc.want)
 			}
@@ -96,7 +96,7 @@ func TestCardsValidateCoversAndContinueAfterFailures(t *testing.T) {
 	api.failFirst = true
 	bot.err = errors.New("send failed")
 	tr.cards.collect("tentura_request_search", json.RawMessage(`{"items":[{"id":"a","title":{"text":"A"}},{"id":"b","title":{"text":"B"}},{"id":"c","title":{"text":"C"}}]}`))
-	tr.sendCards()
+	tr.sendCards("A B C")
 	if !reflect.DeepEqual(api.ids, []string{"a", "b", "c"}) || len(bot.photos) != 2 {
 		t.Fatal("failures stopped remaining cards", api.ids, len(bot.photos))
 	}
@@ -113,7 +113,7 @@ func TestCardsStopWhenFetchOrSendExhaustsTotalBudget(t *testing.T) {
 			bot.wait = stage == "send"
 			tr.cards.collect("tentura_request_search", json.RawMessage(`{"items":[{"id":"a","title":{"text":"A"}},{"id":"b","title":{"text":"B"}}]}`))
 			start := time.Now()
-			tr.sendCards()
+			tr.sendCards("A B C")
 			if len(api.ids) != 1 || time.Since(start) > time.Second {
 				t.Fatal("continued after shared budget expired", api.ids)
 			}
@@ -132,7 +132,7 @@ func TestCardsRejectOtherImageFormatsAndTruncation(t *testing.T) {
 		tr.cards = cards{}
 		tr.cards.collect("tentura_request_search", json.RawMessage(`{"items":[{"id":"a","title":{"text":"A"}}]}`))
 		api.response = cardCover("a", data)
-		tr.sendCards()
+		tr.sendCards("A B C")
 	}
 	if len(bot.photos) != 0 {
 		t.Fatal("sent unsupported or truncated image")
@@ -153,7 +153,7 @@ func TestCardsAcceptJPEGAndWebP(t *testing.T) {
 		tr.cards = cards{}
 		tr.cards.collect("tentura_request_search", json.RawMessage(`{"items":[{"id":"a","title":{"text":"A"}}]}`))
 		api.response = cardCover("a", data)
-		tr.sendCards()
+		tr.sendCards("A B C")
 	}
 	if len(bot.photos) != 2 {
 		t.Fatalf("sent %d photos", len(bot.photos))
@@ -163,7 +163,7 @@ func TestCardsAcceptJPEGAndWebP(t *testing.T) {
 func TestCardsUseOneBoundedContextAndSkipUnsupportedMessenger(t *testing.T) {
 	tr, api, bot := cardTestTurn(t)
 	tr.cards.collect("tentura_request_search", json.RawMessage(`{"items":[{"id":"a","title":{"text":"A"}},{"id":"b","title":{"text":"B"}}]}`))
-	tr.sendCards()
+	tr.sendCards("A B C")
 	if len(api.contexts) != 2 || len(bot.contexts) != 2 {
 		t.Fatal("missing calls")
 	}
@@ -182,7 +182,7 @@ func TestCardsUseOneBoundedContextAndSkipUnsupportedMessenger(t *testing.T) {
 	}
 	tr.bot = &fake{}
 	api.ids = nil
-	tr.sendCards()
+	tr.sendCards("A B C")
 	if len(api.ids) != 0 {
 		t.Fatal("fetched images without photo support")
 	}
@@ -194,7 +194,7 @@ func TestCardsRespectCancellation(t *testing.T) {
 	cancel()
 	tr.ctx = ctx
 	tr.cards.collect("tentura_request_search", json.RawMessage(`{"items":[{"id":"a","title":{"text":"A"}}]}`))
-	tr.sendCards()
+	tr.sendCards("A B C")
 	if len(api.ids) != 0 || len(bot.photos) != 0 {
 		t.Fatal("work after cancellation")
 	}
@@ -280,7 +280,7 @@ func cardTestTurn(t *testing.T) (*turn, *cardAPI, *cardBot) {
 func TestCardsDoNotExposeImagesInState(t *testing.T) {
 	tr, _, _ := cardTestTurn(t)
 	tr.cards.collect("tentura_request_search", json.RawMessage(`{"items":[{"id":"a","title":{"text":"A"}}]}`))
-	tr.sendCards()
+	tr.sendCards("A B C")
 	b, err := json.Marshal(tr.state)
 	if err != nil || strings.Contains(string(b), "base64") || len(tr.History) != 0 {
 		t.Fatal("images entered persisted/model state")
@@ -295,7 +295,7 @@ func TestWebPCoverBecomesTelegramPhoto(t *testing.T) {
 	}
 	api.response = cardCover("a", webp)
 	tr.cards = cards{{"a", "Bike"}}
-	tr.sendCards()
+	tr.sendCards("Bike")
 	if len(bot.photos) != 1 {
 		t.Fatal("missing cover")
 	}
@@ -313,7 +313,7 @@ func (s searchSession) Call(ctx context.Context, token, name string, args map[st
 	return s.cardAPI.Call(ctx, token, name, args)
 }
 
-func TestSearchTurnSendsTextThenCover(t *testing.T) {
+func TestSearchTurnOmitsCoverForUnrelatedAnswer(t *testing.T) {
 	tr, api, bot := cardTestTurn(t)
 	f := api.fake
 	tr.model = f
@@ -323,12 +323,28 @@ func TestSearchTurnSendsTextThenCover(t *testing.T) {
 	if err := tr.ask("search"); err != nil {
 		t.Fatal(err)
 	}
-	if f.text != "done" || len(bot.photos) != 1 || bot.photos[0].caption != "Garden" || bot.photos[0].user != tr.user {
-		t.Fatal("missing reply or cover")
+	if f.text != "done" || len(bot.photos) != 0 {
+		t.Fatal("missing reply or unrelated cover")
 	}
 	for _, tool := range []string{"tentura_request_cover", "tentura_request_media_stage", "tentura_request_media_append", "tentura_request_media_set"} {
 		if _, err := tr.modelRead(tr.ctx, tool, nil); err == nil {
 			t.Errorf("model allowed to call %s", tool)
 		}
+	}
+}
+
+func TestOnlyCardsMentionedInAnswer(t *testing.T) {
+	tr, api, _ := cardTestTurn(t)
+	tr.cards = cards{{"a", "Чай"}, {"b", "Челлендж: стартап за 15 минут"}}
+	tr.sendCards("Пост не найден, уточните название. Чайник?")
+	tr.sendCards("Запрос «чай» открыт.")
+	if !reflect.DeepEqual(api.ids, []string{"a"}) {
+		t.Fatal(api.ids)
+	}
+	if got := tr.plainReply("**Чай** для __людей__ B123456abcdef"); got != "Чай для людей" {
+		t.Fatal(got)
+	}
+	if got := tr.plainReply("Пришлите ID поста"); strings.Contains(got, "ID") {
+		t.Fatal(got)
 	}
 }
