@@ -355,7 +355,9 @@ func (t *turn) call(ctx context.Context, name string, args map[string]any) (json
 	if trace := agent.TraceOf(ctx); trace != nil {
 		trace.Calls = append(trace.Calls, agent.Call{Name: name, Args: args})
 	}
+	finish := agent.Measure(ctx, "mcp", name)
 	raw, err := t.api.Call(ctx, t.Token.Access, name, args)
+	finish()
 	if trace := agent.TraceOf(ctx); trace != nil {
 		var result struct{ Code string }
 		if json.Unmarshal(raw, &result) == nil && result.Code != "" {

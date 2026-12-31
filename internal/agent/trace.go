@@ -1,6 +1,11 @@
 package agent
 
-import "context"
+import (
+	"context"
+	"log/slog"
+	"os"
+	"time"
+)
 
 // Trace is opt-in and turn-local. Only the QA runner installs it; no chat data
 // is sent to logs by this instrumentation.
@@ -27,4 +32,19 @@ func TraceOf(ctx context.Context) *Trace { t, _ := ctx.Value(traceKey{}).(*Trace
 type ModelCall struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
+}
+
+type stepKey struct{}
+
+// Measure returns a completion hook for one upstream call. Calls outside the
+// model loop (e.g. discovery or a button press) have step zero. No payloads.
+func Measure(ctx context.Context, component, operation string) func() {
+	if os.Getenv("LOG_ERROR_DETAILS") != "true" {
+		return func() {}
+	}
+	step, _ := ctx.Value(stepKey{}).(int)
+	start := time.Now()
+	return func() {
+		slog.Info("turn latency", "step", step, "component", component, "operation", operation, "elapsed_ms", time.Since(start).Milliseconds())
+	}
 }

@@ -26,12 +26,16 @@ func (t *turn) loadCatalog(ctx context.Context) error {
 	if !ok || t.list != nil {
 		return nil
 	}
-	list, err := api.List(ctx, t.Token.Access)
+	fetch := func() (catalog.List, error) {
+		defer agent.Measure(ctx, "mcp", "tools/list")()
+		return api.List(ctx, t.Token.Access)
+	}
+	list, err := fetch()
 	if errors.Is(err, tentura.ErrUnauthorized) {
 		if err = t.refresh(ctx); err != nil {
 			return err
 		}
-		list, err = api.List(ctx, t.Token.Access)
+		list, err = fetch()
 	}
 	if errors.Is(err, tentura.ErrUnauthorized) || err == nil && len(list) == 0 {
 		return tentura.ErrUnauthorized

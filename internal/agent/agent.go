@@ -176,7 +176,8 @@ func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, i
 	}
 	var page *pageState // Per Ask, never shared across turns or concurrent calls.
 	for step := 0; step < maxSteps; step++ {
-		message, d, err := turnAgent.completeTurn(ctx, messages)
+		stepCtx := context.WithValue(ctx, stepKey{}, step+1)
+		message, d, err := turnAgent.completeTurn(stepCtx, messages)
 		if err != nil {
 			return Reply{}, err
 		}
@@ -187,7 +188,7 @@ func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, i
 		if d.selected != nil {
 			envelope = turnAgent.selection.load(d.selected)
 		} else {
-			envelope, page, err = executeRead(ctx, step, d, page, read)
+			envelope, page, err = executeRead(stepCtx, step, d, page, read)
 			if err != nil {
 				return Reply{}, err
 			}
@@ -209,10 +210,12 @@ func (a *Agent) completeTurn(ctx context.Context, messages []openai.ChatCompleti
 	if err := ctx.Err(); err != nil {
 		return openai.ChatCompletionMessage{}, decision{}, err
 	}
+	finish := Measure(ctx, "model", "chat")
 	completion, err := a.client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
 		Model: a.model, Messages: messages, Tools: a.toolParams(),
 		ParallelToolCalls: openai.Bool(false), MaxCompletionTokens: openai.Int(4096),
 	})
+	finish()
 	if err != nil {
 		debugError("completion request", err)
 		return openai.ChatCompletionMessage{}, decision{}, httpx.SafeError(ctx, errUpstream)
