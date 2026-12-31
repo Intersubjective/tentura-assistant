@@ -51,7 +51,7 @@ func TestPhotoProposalCountAndCoverBounds(t *testing.T) {
 					return nil, nil
 				})
 				want := Proposal{Kind: "append_photos", RequestID: "r1", Cover: cover}
-				if err != nil || reply.Proposal == nil || *reply.Proposal != want || requests != 1 || reply.Text != "Pending review." {
+				if err != nil || reply.Proposal == nil || !reflect.DeepEqual(*reply.Proposal, want) || requests != 1 || reply.Text != "Pending review." {
 					t.Fatalf("reply=%+v err=%v requests=%d", reply, err, requests)
 				}
 			})

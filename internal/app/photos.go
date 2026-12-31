@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Intersubjective/tentura-assistant/internal/agent"
+	"github.com/Intersubjective/tentura-assistant/internal/tentura"
 )
 
 // Only Telegram references enter encrypted chat state. A new album invalidates
@@ -19,12 +20,39 @@ type album struct {
 	Expires time.Time
 }
 
+// Check both operations before offering even a private upload. Some servers
+// mark append destructive (it can replace a cover); don't stage orphan files.
+func (t *turn) photosAllowed() bool {
+	if t.list == nil {
+		return true
+	}
+	for _, name := range []string{"tentura_request_media_stage", "tentura_request_media_append"} {
+		op := t.list[name]
+		if op == nil || op.Annotations.ReadOnly || op.Annotations.Destructive || (op.Kind != "private" && op.Kind != "outward") {
+			return false
+		}
+	}
+	return true
+}
+
 func (t *turn) receivePhotos(ids []string, caption string) error {
 	if t.Token.Access == "" {
 		return t.start()
 	}
 	t.Pending = nil
 	t.Photos = nil
+	if err := t.ensureAccess(t.ctx); err != nil {
+		return err
+	}
+	if err := t.loadCatalog(t.ctx); err != nil {
+		return err
+	}
+	if !t.photosAllowed() {
+		if err := t.save(); err != nil {
+			return err
+		}
+		return t.useApp()
+	}
 	if len(ids) > 0 && len(ids) <= 10 && !slices.Contains(ids, "") {
 		t.Photos = &album{IDs: ids, Expires: time.Now().Add(10 * time.Minute)}
 	}
@@ -41,6 +69,9 @@ func (t *turn) receivePhotos(ids []string, caption string) error {
 }
 
 func (t *turn) offerPhotos(p agent.Proposal) error {
+	if !t.photosAllowed() {
+		return t.useApp()
+	}
 	a := t.Photos
 	if a == nil || !time.Now().Before(a.Expires) || p.Cover < 0 || p.Cover > len(a.IDs) {
 		return t.say(t.tr("Send your photos again and choose a cover by number.", "Пришлите фотографии заново и выберите обложку по номеру."))
@@ -70,6 +101,9 @@ func (t *turn) photoTarget(id string, n int) (string, error) {
 	}
 	if json.Unmarshal(raw, &target) != nil || target.ID != id || target.Title.By != "self" || target.Title.Truncated || target.Title.Text == "" {
 		return "", nil
+	}
+	if t.list != nil && !t.list["tentura_request_state"].Read() {
+		return "", tentura.ErrUnauthorized
 	}
 	raw, err = t.call(t.ctx, "tentura_request_state", map[string]any{"request_id": id, "expand": []string{"media"}, "media_limit": 10})
 	if err != nil {
@@ -102,8 +136,12 @@ func hasRoom(raw json.RawMessage, id string, n int) bool {
 }
 
 func (p *approval) photoPrompt(l language) (string, string, string) {
-	title, label := l.tr("Upload and attach photos to this Request?", "Загрузить и прикрепить фотографии к запросу?"), l.tr("Upload photos", "Загрузить фото")
-	count := len(p.Files)
+	title, label := l.tr("Attach staged photos to this Request?", "Прикрепить загруженные фото к запросу?"), l.tr("Attach photos", "Прикрепить фото")
+	count := len(p.Files) + len(p.Staged)
+	if len(p.Files) > 0 {
+		title = fmt.Sprintf(l.tr("Upload photo #%d privately? Attachment requires separate approval.", "Загрузить фото №%d в личное хранилище? Прикрепление подтвердите отдельно."), len(p.Staged)+1)
+		label = l.tr("Upload photo", "Загрузить фото")
+	}
 	if p.Confirmation != "" {
 		title, label = l.tr("Confirm attachment? Tentura says: "+p.Warning, "Tentura просит ещё раз подтвердить добавление фотографий."), l.tr("Confirm attachment", "Подтвердить добавление")
 		count = len(p.Staged)
@@ -112,7 +150,7 @@ func (p *approval) photoPrompt(l language) (string, string, string) {
 	if p.Proposal.Cover != 0 {
 		cover = fmt.Sprintf(l.tr("New cover: photo #%d.", "Новая обложка: фото №%d."), p.Proposal.Cover)
 	}
-	return title, label, fmt.Sprintf(l.tr("%q (%s)\nAdd %d photo(s) in Telegram order. Keep existing photos. %s", "«%s» (%s)\nДобавить фото: %d, в порядке отправки. Существующие фото останутся. %s"), p.Proposal.Title, p.RequestID, count, cover)
+	return title, label, fmt.Sprintf(l.tr("%q\nAdd %d photo(s) in Telegram order. Keep existing photos. %s", "«%s»\nДобавить фото: %d, в порядке отправки. Существующие фото останутся. %s"), p.Proposal.Title, count, cover)
 }
 
 type downloader interface {
@@ -120,6 +158,9 @@ type downloader interface {
 }
 
 func (t *turn) appendPhotos(p *approval) error {
+	if !t.photosAllowed() {
+		return t.useApp()
+	}
 	title, err := t.photoTarget(p.RequestID, len(p.Files)+len(p.Staged))
 	if err != nil {
 		return err
@@ -127,8 +168,8 @@ func (t *turn) appendPhotos(p *approval) error {
 	if title == "" || title != p.Proposal.Title {
 		return t.say(t.tr(photoUnavailable, "Проверьте запрос и свободное место в Tentura. Добавлять фотографии можно только в свои запросы, всего до 10 снимков."))
 	}
-	for i, file := range p.Files {
-		id, err := t.stagePhoto(p.RequestID, file, i+1)
+	if len(p.Files) > 0 {
+		id, err := t.stagePhoto(p.RequestID, p.Files[0], len(p.Staged)+1)
 		if err != nil {
 			return err
 		}
@@ -136,8 +177,9 @@ func (t *turn) appendPhotos(p *approval) error {
 			return t.say(t.tr("Upload stopped. No photos attached. Check private uploads and available space in Tentura.", "Загрузка остановлена. Фото не прикреплены. Проверьте личные загрузки и свободное место в Tentura."))
 		}
 		p.Staged = append(p.Staged, id)
+		p.Files = p.Files[1:]
+		return t.prompt(*p)
 	}
-	p.Files = nil
 	return t.attachStaged(p)
 }
 

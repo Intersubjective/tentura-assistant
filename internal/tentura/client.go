@@ -5,8 +5,6 @@
 package tentura
 
 import (
-	"github.com/Intersubjective/tentura-assistant/internal/httpx"
-
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -17,17 +15,17 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-
 	"strings"
 	"time"
 
+	"github.com/Intersubjective/tentura-assistant/internal/httpx"
 	mcpclient "github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
 const (
-	Scopes        = "tentura.read discussions.read requests.write"
+	Scopes        = "tentura.read discussions.read requests.write people.write profile.write field.write admission.write trust.write discussions.write"
 	legacyVersion = "2025-11-25"
 	maxTokenBytes = 64 << 10
 )
@@ -116,7 +114,7 @@ func absoluteURL(raw string) (*url.URL, bool) {
 	return u, true
 }
 
-// Authorize builds the consent URL with S256 PKCE and both required scopes.
+// Authorize builds the consent URL with S256 PKCE and the supported scopes.
 // It returns an empty string for an empty state or invalid PKCE verifier.
 // The caller must generate an unpredictable state and a fresh random verifier
 // (43–128 RFC 7636 characters), bind both to the user's pending login, and
@@ -347,4 +345,12 @@ func invalidGrant(resp *http.Response) bool {
 		Error string `json:"error"`
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, maxTokenBytes)).Decode(&body) == nil && body.Error == "invalid_grant"
+}
+
+// NewDevTester accepts an opaque ID from dev's dynamic client registration.
+// This native client is never configurable for another deployment.
+func NewDevTester(id string) *Client {
+	c, _ := New("https://dev.tentura.io", "https://dev.tentura.io", "http://127.0.0.1:38764/oauth/callback")
+	c.clientID = id
+	return c
 }

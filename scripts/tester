@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# Do not pass Telegram, deployment or database settings to the runner.
+file=${TESTER_ENV:-/home/vader/MY_SRC/tentura-assistant/.local/dev.env}
+for key in LLM_MODEL LLM_BASE_URL LLM_API_KEY STATE_KEY; do
+ value=$(sed -n "s/^${key}=//p" "$file" | tail -1)
+ value=${value%$'\r'}; value=${value#\"}; value=${value%\"}; value=${value#\'}; value=${value%\'}
+ export "$key=$value"
+done
+pg=$(docker run --rm -d --tmpfs /var/lib/postgresql/data -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=assistant_tester postgres:17-alpine -c listen_addresses=127.0.0.1)
+trap 'docker rm -f "$pg" >/dev/null 2>&1 || :' EXIT
+for i in {1..60};do docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break; sleep .25; done
+docker run --rm -i --network "container:$pg" -v "$PWD:/src:ro" -w /src \
+ -v tester-registration:/registration -e TESTER_PUBLIC_ID_FILE=/registration/client-id \
+ -v tester-go-mod:/go/pkg -v tester-go-cache:/root/.cache/go-build \
+ -e LLM_MODEL -e LLM_BASE_URL -e LLM_API_KEY -e STATE_KEY golang:1.27.5-bookworm go run ./cmd/tester "$@"

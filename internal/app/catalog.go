@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
+
 	"github.com/Intersubjective/tentura-assistant/internal/agent"
 	"github.com/Intersubjective/tentura-assistant/internal/catalog"
 	"github.com/Intersubjective/tentura-assistant/internal/tentura"
-	"strings"
 )
 
 var (

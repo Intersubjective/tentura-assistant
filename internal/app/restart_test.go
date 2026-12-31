@@ -121,6 +121,11 @@ func TestPhotoApprovalResumesAfterRestartWithNoMediaInModel(t *testing.T) {
 	a, db = start()
 	defer db.Close()
 	f.send(a, 1, second)
+	if f.staged != 2 || f.attempts != 0 {
+		t.Fatal("expected two separate uploads before append")
+	}
+	f.send(a, 1, f.button(t))
+	f.send(a, 1, f.button(t))
 	if f.staged != 2 || f.attempts != 2 || !strings.Contains(f.text, "Added") {
 		t.Fatal(f.text)
 	}

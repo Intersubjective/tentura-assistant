@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -154,7 +155,7 @@ func TestProposalsReturnImmediatelyWithoutDispatch(t *testing.T) {
 				t.Error("proposal dispatched")
 				return nil, nil
 			})
-			if err != nil || reply.Proposal == nil || *reply.Proposal != tc.want || requests != 1 {
+			if err != nil || reply.Proposal == nil || !reflect.DeepEqual(*reply.Proposal, tc.want) || requests != 1 {
 				t.Fatalf("reply=%+v err=%v calls=%d", reply, err, requests)
 			}
 		})

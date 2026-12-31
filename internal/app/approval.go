@@ -9,7 +9,9 @@ import (
 	"unicode/utf16"
 
 	"github.com/Intersubjective/tentura-assistant/internal/agent"
+	"github.com/Intersubjective/tentura-assistant/internal/catalog"
 	"github.com/Intersubjective/tentura-assistant/internal/telegram"
+	"github.com/Intersubjective/tentura-assistant/internal/tentura"
 )
 
 // The model can only propose content. The server supplies the request ID and
@@ -29,6 +31,8 @@ func validDraft(p agent.Proposal) bool {
 
 func (t *turn) offer(p agent.Proposal) error {
 	switch p.Kind {
+	case "mcp":
+		return t.offerAction(p)
 	case "append_photos":
 		return t.offerPhotos(p)
 	case "remember":
@@ -62,6 +66,13 @@ func (t *turn) prompt(p approval) error {
 }
 
 func (p *approval) preview(l language) (string, string, string) {
+	if p.Proposal.Kind == "mcp" {
+		heading := l.tr("Confirm one change?", "Подтвердить одно действие?")
+		if p.Confirmation != "" {
+			heading = l.tr("Tentura asks for an additional confirmation. Check the details before proceeding.", "Tentura просит дополнительное подтверждение. Проверьте данные перед продолжением.")
+		}
+		return heading, l.tr("Confirm", "Подтвердить"), p.Proposal.Title + "\n" + p.Proposal.Description
+	}
 	if p.Proposal.Kind == "append_photos" {
 		return p.photoPrompt(l)
 	}
@@ -70,10 +81,10 @@ func (p *approval) preview(l language) (string, string, string) {
 	}
 	body := p.Proposal.Title + "\n\n" + p.Proposal.Description
 	if p.Confirmation != "" {
-		return l.tr("Confirm publication of draft "+p.RequestID+"?\nTentura says: "+p.Warning, "Подтвердить публикацию? Проверьте текст: он может содержать контактные данные."), l.tr("Confirm publication", "Подтвердить публикацию"), body
+		return l.tr("Confirm publication of this draft?\nTentura says: "+p.Warning, "Подтвердить публикацию? Проверьте текст: он может содержать контактные данные."), l.tr("Confirm publication", "Подтвердить публикацию"), body
 	}
 	if p.RequestID != "" {
-		return l.tr("Publish the current version of draft "+p.RequestID+" in Tentura? Concurrent edits may be included. If you have edited it elsewhere, cancel and review in Tentura.", "Опубликовать текущую версию черновика? Если вы редактировали его в другом месте, отмените действие и проверьте текст в Tentura."), l.tr("Publish current draft", "Опубликовать"), body
+		return l.tr("Publish the current version of draft in Tentura? Concurrent edits may be included. If you have edited it elsewhere, cancel and review in Tentura.", "Опубликовать текущую версию черновика? Если вы редактировали его в другом месте, отмените действие и проверьте текст в Tentura."), l.tr("Publish current draft", "Опубликовать"), body
 	}
 	return l.tr("Save this private Request draft?", "Сохранить личный черновик запроса?"), l.tr("Save draft", "Сохранить черновик"), body
 }
@@ -102,11 +113,22 @@ func (t *turn) decide(data string) error {
 }
 
 func (t *turn) accept(p *approval) error {
-	switch p.Proposal.Kind {
-	case "append_photos":
+	if p.Proposal.Kind != "remember" {
+		// Consume the approval durably BEFORE refreshing credentials or calling MCP.
 		if err := t.save(); err != nil {
 			return err
 		}
+		if err := t.ensureAccess(t.ctx); err != nil {
+			return err
+		}
+		if err := t.loadCatalog(t.ctx); err != nil {
+			return err
+		}
+	}
+	switch p.Proposal.Kind {
+	case "mcp":
+		return t.executeAction(p)
+	case "append_photos":
 		return t.appendPhotos(p)
 	case "remember":
 		t.Memories = append(t.Memories, p.Proposal.Content)
@@ -115,11 +137,6 @@ func (t *turn) accept(p *approval) error {
 		}
 		return t.say(t.tr("Remembered. Use /memory to review.", "Запомнил. Проверить: /memory."))
 	case "draft_request":
-		// Consume the button before the network call. Ambiguous failures require
-		// inspection in Tentura. Never replay a possibly committed external write.
-		if err := t.save(); err != nil {
-			return err
-		}
 		if p.RequestID == "" {
 			return t.draft(p)
 		}
@@ -137,6 +154,12 @@ type writeResult struct {
 }
 
 func (t *turn) write(tool string, args map[string]any) (writeResult, error) {
+	if t.list != nil && t.list[tool] == nil {
+		return writeResult{}, tentura.ErrUnauthorized
+	}
+	if t.list != nil && tool != "tentura_request_media_append" && !t.list[tool].Allows(args) {
+		return writeResult{}, catalog.ErrInvalid
+	}
 	raw, err := t.call(t.ctx, tool, args)
 	var r writeResult
 	if err == nil {

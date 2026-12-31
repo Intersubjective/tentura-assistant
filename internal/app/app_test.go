@@ -286,7 +286,7 @@ func TestPublishIsExplicitAboutCurrentVersionAndServerWarnings(t *testing.T) {
 	f.connect(t, a, 1)
 	f.send(a, 1, "draft")
 	f.send(a, 1, f.button(t))
-	if !strings.Contains(f.text, "B123") || !strings.Contains(f.text, "current version") {
+	if strings.Contains(f.text, "B123") || !strings.Contains(f.text, "My title") || !strings.Contains(f.text, "current version") {
 		t.Errorf("unclear binding: %s", f.text)
 	}
 	f.send(a, 1, f.button(t))

@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/Intersubjective/tentura-assistant/internal/catalog"
 	"io"
 	"net/http"
+
+	"github.com/Intersubjective/tentura-assistant/internal/catalog"
 )
 
 // Tentura accepts stateless JSON-RPC. Decode the raw schema: the SDK's Tool

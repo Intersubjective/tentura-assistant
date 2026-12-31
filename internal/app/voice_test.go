@@ -89,6 +89,10 @@ func TestVoiceAfterAlbumRequiresButton(t *testing.T) {
 		t.Fatal(f.text)
 	}
 	f.send(a, 1, f.button(t))
+	if f.staged != 1 {
+		t.Fatal("one press must stage only one photo")
+	}
+	f.send(a, 1, f.button(t))
 	if f.staged != 2 {
 		t.Fatal("missing staged photos")
 	}

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Intersubjective/tentura-assistant/internal/catalog"
 	"log/slog"
 	"os"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Intersubjective/tentura-assistant/internal/agent"
+	"github.com/Intersubjective/tentura-assistant/internal/catalog"
 	"github.com/Intersubjective/tentura-assistant/internal/link"
 	"github.com/Intersubjective/tentura-assistant/internal/telegram"
 	"github.com/Intersubjective/tentura-assistant/internal/tentura"
@@ -65,6 +65,7 @@ type state struct {
 type turn struct {
 	language
 	*App
+	names         names
 	cards         cards
 	list          catalog.List
 	ctx           context.Context
@@ -127,7 +128,7 @@ func (t *turn) say(msg string, buttons ...telegram.Button) error {
 }
 
 const help = `Ask me to find people, search Requests, check Activity or draft a Request. I can also chat normally.
-Send photos with a caption like “Add these to my garden Request, use #1 as cover”, or send instructions afterwards.
+Changes require a confirmation button. For deletion and other irreversible actions use the Tentura app.
 /memory — list saved facts
 /forget N — remove a fact and clear chat context
 /forget all — remove all facts and clear chat context
@@ -307,6 +308,13 @@ func (t *turn) modelRead(ctx context.Context, name string, args map[string]any) 
 				return nil, err
 			}
 		}
+		var data any
+		if json.Unmarshal(b, &data) == nil {
+			if t.names == nil {
+				t.names = names{}
+			}
+			t.names.index(data)
+		}
 		t.cards.collect(name, b)
 	}
 	return b, err
@@ -331,7 +339,14 @@ func (t *turn) call(ctx context.Context, name string, args map[string]any) (json
 	if trace := agent.TraceOf(ctx); trace != nil {
 		trace.Calls = append(trace.Calls, agent.Call{Name: name, Args: args})
 	}
-	return t.api.Call(ctx, t.Token.Access, name, args)
+	raw, err := t.api.Call(ctx, t.Token.Access, name, args)
+	if trace := agent.TraceOf(ctx); trace != nil {
+		var result struct{ Code string }
+		if json.Unmarshal(raw, &result) == nil && result.Code != "" {
+			trace.Errors = append(trace.Errors, name+": "+result.Code)
+		}
+	}
+	return raw, err
 }
 
 func (t *turn) read(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {

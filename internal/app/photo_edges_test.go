@@ -153,14 +153,14 @@ func TestPhotoPreviewDescribesCoverAndCurrentUploadCount(t *testing.T) {
 		label     string
 		coverText string
 	}{
-		{0, "", 2, "Upload photos", "Keep the current cover, or use #1 if there is none."},
-		{2, "", 2, "Upload photos", "New cover: photo #2."},
+		{0, "", 3, "Upload photo", "Keep the current cover, or use #1 if there is none."},
+		{2, "", 3, "Upload photo", "New cover: photo #2."},
 		{0, "confirmation", 1, "Confirm attachment", "Keep the current cover, or use #1 if there is none."},
 	} {
 		t.Run(fmt.Sprintf("cover%d-confirm%t", tc.cover, tc.confirm != ""), func(t *testing.T) {
 			p := &approval{RequestID: "B123", Proposal: agent.Proposal{Title: "My title", Cover: tc.cover}, Files: []string{"picA", "picB"}, Staged: []string{"new1"}, Confirmation: tc.confirm, Warning: "Review this warning."}
 			title, label, body := p.photoPrompt(false)
-			if label != tc.label || !strings.Contains(body, tc.coverText) || !strings.Contains(body, fmt.Sprintf("Add %d photo(s)", tc.count)) || !strings.Contains(body, `"My title" (B123)`) {
+			if label != tc.label || !strings.Contains(body, tc.coverText) || !strings.Contains(body, fmt.Sprintf("Add %d photo(s)", tc.count)) || !strings.Contains(body, `"My title"`) || strings.Contains(body, "B123") {
 				t.Fatalf("preview = %q / %q / %q", title, label, body)
 			}
 			if tc.confirm != "" && !strings.Contains(title, p.Warning) {
@@ -175,6 +175,14 @@ func TestPhotoUploadsKeepOneBasedTelegramOrder(t *testing.T) {
 	p := &approval{Nonce: "upload", RequestID: "B123", Proposal: agent.Proposal{Kind: "append_photos", Title: "My title", Cover: 1}, Files: []string{"picA", "picB"}}
 	if err := tr.appendPhotos(p); err != nil {
 		t.Fatal(err)
+	}
+	for range 2 {
+		if f.attempts != 0 {
+			t.Fatal("attached without confirmation")
+		}
+		if err := tr.appendPhotos(p); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var names []string
 	for _, call := range f.calls {
@@ -203,6 +211,11 @@ func TestPhotoUploadsRejectInvalidOrDuplicateStagedIDs(t *testing.T) {
 			f.replies["tentura_request_media_stage"] = tc.raw
 			f.replies["tentura_request_media_append"] = `{"request_id":"B123"}`
 			p := &approval{RequestID: "B123", Proposal: agent.Proposal{Title: "My title"}, Files: tc.files}
+			if len(p.Files) > 1 {
+				if err := tr.appendPhotos(p); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := tr.appendPhotos(p); err != nil {
 				t.Fatal(err)
 			}

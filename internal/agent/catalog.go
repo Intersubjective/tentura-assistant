@@ -25,7 +25,7 @@ type selection struct {
 }
 
 const selectPrompt = `
-Use load_tools to select up to eight relevant Tentura tools by short name from its enum, then call the loaded functions (tentura_ prefix) to get real data. Call exactly ONE function per step. Select all reads you need in one batch, even for multiple questions. You may load a different batch as needed. Never guess results or IDs. Use requests_list for listing requests, request_search for searching one's own, people_list for contacts, field_search for discovery. Do not send cursors. If discussion tools are missing, advise /disconnect (clears chat and saved facts), then /connect with discussion permissions. For actions unavailable here, tell the user to use the Tentura app.`
+Use load_tools to select up to eight relevant Tentura tools by short name from its enum, then call the loaded functions (tentura_ prefix) to get real data. Call exactly ONE function per step. Select all reads you need in one batch, even for multiple questions. You may load a different batch as needed. Never guess results or IDs. Use requests_list for listing requests, request_search for searching one's own, people_list for contacts, field_search for discovery. Do not send cursors. If discussion tools are missing, advise /disconnect (clears chat and saved facts), then /connect with discussion permissions. For explicit user requests to make changes, use load_tools then call one corresponding function to PROPOSE the change. Every write tool just presents a preview, only the user's button can authorize it. Resolve names/titles to IDs via reads THIS TURN first. For a new Request use draft_request; for a profile name use profile_update; for personal tags person_tag_create. Never propose destructive or irreversible actions (including delete, block, remove, withdraw, cancel, close, leave, revoke, ban or bulk replacement), even indirectly. Tell the user to do those in the Tentura app. Never substitute another action.`
 
 func (a *Agent) withCatalog(list catalog.List) *Agent {
 	scoped := *a
@@ -38,7 +38,7 @@ func (a *Agent) withCatalog(list catalog.List) *Agent {
 	sel := &selection{list: list}
 	scoped.selection = sel
 	for name, t := range list {
-		if t.Read() {
+		if t.Available() {
 			sel.names = append(sel.names, strings.TrimPrefix(name, "tentura_"))
 		}
 	}
@@ -59,7 +59,11 @@ func (s *selection) params(tools []openai.ChatCompletionToolUnionParam) []openai
 	}
 	for _, name := range s.loaded {
 		t := s.list[name]
-		add(name, strings.TrimSpace(t.Title+" "+t.Description), t.Input)
+		desc := strings.TrimSpace(t.Title + " " + t.Description)
+		if t.Write() {
+			desc = "Propose for user confirmation only: " + desc
+		}
+		add(name, desc, t.Parameters())
 	}
 	return tools
 }
@@ -73,7 +77,7 @@ func (s *selection) gate(name string, v map[string]any) (decision, error) {
 		for _, n := range names {
 			k, _ := n.(string)
 			full := "tentura_" + strings.TrimPrefix(k, "tentura_")
-			if !s.list[full].Read() {
+			if !s.list[full].Available() {
 				return decision{}, errTool
 			}
 			if !contains(selected, full) {
@@ -83,8 +87,14 @@ func (s *selection) gate(name string, v map[string]any) (decision, error) {
 		return decision{selected: selected}, nil
 	}
 	t := s.list[name]
-	if !contains(s.loaded, name) || !t.Read() {
+	if !contains(s.loaded, name) || !t.Available() {
 		return decision{}, errTool
+	}
+	if t.Write() {
+		if !t.Prepare(v) {
+			return decision{}, errTool
+		}
+		return decision{proposal: &Proposal{Kind: "mcp", Tool: name, Args: v}}, nil
 	}
 	if _, ok := v["cursor"]; ok {
 		return decision{}, errTool
@@ -112,4 +122,17 @@ func (s *selection) load(names []string) []byte {
 	s.loaded = names
 	b, _ := json.Marshal(map[string]any{"loaded": names})
 	return b
+}
+
+func (s *selection) permissions() string {
+	var missing []string
+	for _, name := range []string{"profile_update", "person_update", "field_pin", "invitation_create", "discussion_post", "statement_submit", "request_draft"} {
+		if s.list["tentura_"+name] == nil {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return "\nSome permissions not granted (examples: " + strings.Join(missing, ", ") + "). For unavailable non-destructive actions explicitly explain that the user should review /memory then /disconnect (clears local chat and saved facts), then /connect and grant permissions."
 }

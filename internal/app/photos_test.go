@@ -85,6 +85,14 @@ func TestAlbumApproval(t *testing.T) {
 		t.Fatal("other user")
 	}
 	f.send(a, 1, button)
+	if f.staged != 1 || f.attempts != 0 {
+		t.Fatal("expected only the first upload")
+	}
+	f.send(a, 1, f.button(t))
+	if f.staged != 2 || f.attempts != 0 {
+		t.Fatal("expected only the second upload")
+	}
+	f.send(a, 1, f.button(t))
 	if fmt.Sprint(f.downloads) != "[picA picB]" || f.attempts != 1 || !strings.Contains(f.text, "Confirm photos.") {
 		t.Fatal(f.text, f.downloads)
 	}
