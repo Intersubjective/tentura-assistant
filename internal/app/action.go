@@ -381,6 +381,9 @@ func (t *turn) executeAction(p *approval) error {
 	}
 	if r.Code == "confirmation_required" && p.Confirmation == "" && r.Operation != "" && tool.Has("confirm") {
 		p.Confirmation = r.Operation
+		if plainConfirmation(r.Summary) {
+			return t.executeAction(p)
+		}
 		return t.prompt(*p)
 	}
 	if r.Code != "" {

@@ -138,8 +138,8 @@ func (p *approval) photoPrompt(l language) (string, string, string) {
 	title, label := l.tr("Attach staged photos to this Request?", "Прикрепить загруженные фото к запросу?"), l.tr("Attach photos", "Прикрепить фото")
 	count := len(p.Files) + len(p.Staged)
 	if len(p.Files) > 0 {
-		title = fmt.Sprintf(l.tr("Upload photo #%d privately? Attachment requires separate approval.", "Загрузить фото №%d в личное хранилище? Прикрепление подтвердите отдельно."), len(p.Staged)+1)
-		label = l.tr("Upload photo", "Загрузить фото")
+		title = l.tr("Add to this Request?", "Добавить фото к запросу?")
+		label = l.tr("Add photos", "Добавить фото")
 	}
 	if p.Confirmation != "" {
 		title, label = l.tr("Confirm attachment? Tentura says: "+p.Warning, "Tentura просит ещё раз подтвердить добавление фотографий."), l.tr("Confirm attachment", "Подтвердить добавление")
@@ -167,7 +167,8 @@ func (t *turn) appendPhotos(p *approval) error {
 	if title == "" || title != p.Proposal.Title {
 		return t.say(t.tr(photoUnavailable, "Проверьте запрос и свободное место в Tentura. Добавлять фотографии можно только в свои запросы, всего до 10 снимков."))
 	}
-	if len(p.Files) > 0 {
+	// One approval covers the private upload and the attachment.
+	for len(p.Files) > 0 {
 		id, err := t.stagePhoto(p.RequestID, p.Files[0], len(p.Staged)+1)
 		if err != nil {
 			return err
@@ -177,7 +178,6 @@ func (t *turn) appendPhotos(p *approval) error {
 		}
 		p.Staged = append(p.Staged, id)
 		p.Files = p.Files[1:]
-		return t.prompt(*p)
 	}
 	return t.attachStaged(p)
 }
@@ -197,6 +197,9 @@ func (t *turn) attachStaged(p *approval) error {
 	}
 	if r.Code == "confirmation_required" && r.Operation != "" && p.Confirmation == "" {
 		p.Warning, p.Confirmation = r.Summary, r.Operation
+		if plainConfirmation(r.Summary) {
+			return t.attachStaged(p)
+		}
 		return t.prompt(*p)
 	}
 	if r.Code != "" || r.ID != p.RequestID {

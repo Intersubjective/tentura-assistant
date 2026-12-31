@@ -220,6 +220,9 @@ func (t *turn) publicationResult(p *approval, r writeResult) error {
 		}
 		p.Confirmation = r.Operation
 		p.Warning = r.Summary
+		if plainConfirmation(r.Summary) {
+			return t.publish(p)
+		}
 		return t.prompt(*p)
 	}
 	if r.Code != "" || r.ID != p.RequestID {

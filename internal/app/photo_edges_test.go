@@ -153,8 +153,8 @@ func TestPhotoPreviewDescribesCoverAndCurrentUploadCount(t *testing.T) {
 		label     string
 		coverText string
 	}{
-		{0, "", 3, "Upload photo", "Keep the current cover, or use #1 if there is none."},
-		{2, "", 3, "Upload photo", "New cover: photo #2."},
+		{0, "", 3, "Add photos", "Keep the current cover, or use #1 if there is none."},
+		{2, "", 3, "Add photos", "New cover: photo #2."},
 		{0, "confirmation", 1, "Confirm attachment", "Keep the current cover, or use #1 if there is none."},
 	} {
 		t.Run(fmt.Sprintf("cover%d-confirm%t", tc.cover, tc.confirm != ""), func(t *testing.T) {
@@ -175,14 +175,6 @@ func TestPhotoUploadsKeepOneBasedTelegramOrder(t *testing.T) {
 	p := &approval{Nonce: "upload", RequestID: "B123", Proposal: agent.Proposal{Kind: "append_photos", Title: "My title", Cover: 1}, Files: []string{"picA", "picB"}}
 	if err := tr.appendPhotos(p); err != nil {
 		t.Fatal(err)
-	}
-	for range 2 {
-		if f.attempts != 0 {
-			t.Fatal("attached without confirmation")
-		}
-		if err := tr.appendPhotos(p); err != nil {
-			t.Fatal(err)
-		}
 	}
 	var names []string
 	for _, call := range f.calls {

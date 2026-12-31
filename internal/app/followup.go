@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -58,6 +59,9 @@ func (t *turn) followUp(done string) error {
 	if err := t.save(); err != nil {
 		return err
 	}
+	// The change is done: do not keep the user waiting on a slow model.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	reply, err := t.model.Ask(ctx, t.History, t.Memories, fmt.Sprintf(followUpInput, done, t.Task), t.modelRead)
 	if err != nil {
 		return nil

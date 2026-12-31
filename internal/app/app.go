@@ -58,8 +58,10 @@ type state struct {
 	History  []agent.Message
 	Memories []string
 	// Task is the request behind the pending change; Steps counts continuations.
-	Task      string
-	Steps     int
+	Task  string
+	Steps int
+	// Speaks is "ru" while the user writes in Russian.
+	Speaks    string
 	Pending   *approval
 	Photos    *album
 	Window    time.Time
@@ -268,6 +270,7 @@ func (t *turn) question(text string, v *telegram.Voice) error {
 }
 
 func (t *turn) respond(text string) error {
+	t.hearLanguage(text)
 	if err := t.ensureAccess(t.ctx); err != nil {
 		return err
 	}
@@ -391,6 +394,9 @@ func (a *App) process(ctx context.Context, e telegram.Event) error {
 		if err = json.Unmarshal(b, &t.state); err != nil {
 			return err
 		}
+	}
+	if t.Speaks == "ru" {
+		t.language = locale("ru")
 	}
 	return t.handle(e)
 }
