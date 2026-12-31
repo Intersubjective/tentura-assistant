@@ -58,6 +58,18 @@ func readEnvelope(d decision, result json.RawMessage) ([]byte, *pageState, error
 		}
 	}
 	stripCursors(value)
+	// A membership event can include another person's offerNote. Keep the
+	// event and author IDs, but never mix that text into the chat transcript.
+	if d.readName == "tentura_discussion_read" {
+		obj, _ := value.(map[string]any)
+		items, _ := obj["items"].([]any)
+		for _, item := range items {
+			row, _ := item.(map[string]any)
+			event, _ := row["event"].(map[string]any)
+			payload, _ := event["payload"].(map[string]any)
+			delete(payload, "offerNote")
+		}
+	}
 	envelope, err := json.Marshal(struct {
 		Untrusted any  `json:"untrusted_tool_result"`
 		HasMore   bool `json:"has_more"`

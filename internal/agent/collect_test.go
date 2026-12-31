@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +51,13 @@ func TestReadReuseAcrossPages(t *testing.T) {
 	_, _ = read(t.Context(), d.readName, map[string]any{"cursor": "other", "limit": 2})
 	if calls != 2 {
 		t.Fatal(calls)
+	}
+}
+
+func TestChatDoesNotAttributeOfferNotesToChatAuthors(t *testing.T) {
+	raw := json.RawMessage(`{"items":[{"event":{"payload":{"joinedUserId":"U1","offerNote":"secret note"}}},{"event":null,"body":{"text":"hi"}}]}`)
+	got, _, err := toolEnvelope(decision{readName: "tentura_discussion_read"}, raw)
+	if err != nil || strings.Contains(string(got), "secret note") || !strings.Contains(string(got), "hi") || !strings.Contains(string(got), "U1") {
+		t.Fatal(string(got), err)
 	}
 }
