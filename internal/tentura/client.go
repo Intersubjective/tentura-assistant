@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	scopes        = "tentura.read requests.write"
+	Scopes        = "tentura.read discussions.read requests.write"
 	legacyVersion = "2025-11-25"
 	maxTokenBytes = 64 << 10
 )
@@ -129,7 +129,7 @@ func (c *Client) Authorize(state, verifier string) string {
 	q := url.Values{
 		"response_type": {"code"}, "client_id": {c.clientID}, "redirect_uri": {c.redirectURI},
 		"state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])},
-		"code_challenge_method": {"S256"}, "resource": {c.origin + "/mcp"}, "scope": {scopes},
+		"code_challenge_method": {"S256"}, "resource": {c.origin + "/mcp"}, "scope": {Scopes},
 	}
 	return c.origin + "/oauth/authorize?" + q.Encode()
 }

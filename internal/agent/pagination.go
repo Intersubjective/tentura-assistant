@@ -44,8 +44,7 @@ func readEnvelope(d decision, result json.RawMessage) ([]byte, *pageState, error
 		return nil, nil, errRead
 	}
 	var page *pageState
-	switch d.readName {
-	case "tentura_field_search", "tentura_request_search", "tentura_inbox":
+	if d.pageable || d.readName == "tentura_field_search" || d.readName == "tentura_request_search" || d.readName == "tentura_inbox" {
 		if obj, ok := value.(map[string]any); ok && obj["nextCursor"] != nil {
 			cursor, ok := obj["nextCursor"].(string)
 			if !ok || strings.TrimSpace(cursor) == "" || len(cursor) > maxCursorBytes {

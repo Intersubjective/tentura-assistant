@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Intersubjective/tentura-assistant/internal/catalog"
 	"log/slog"
 	"os"
 	"strconv"
@@ -65,6 +66,7 @@ type turn struct {
 	language
 	*App
 	cards         cards
+	list          catalog.List
 	ctx           context.Context
 	user, version int64
 	state
@@ -98,9 +100,9 @@ func (a *App) Handle(parent context.Context, e telegram.Event) {
 			slog.Warn("chat turn cause", "error", err.Error())
 		}
 		l := locale(e.Language)
-		msg := l.tr("The service did not respond as expected. Check Tentura before repeating an action.", "Сервис не ответил как ожидалось. Проверьте результат в Tentura, прежде чем повторять действие.")
-		if errors.Is(err, tentura.ErrUnauthorized) {
-			msg = l.tr("Tentura access expired. Review /memory first. To reconnect, use /disconnect (erases local chat and memories), then /connect.", "Нужно переподключить Tentura. Сначала проверьте /memory, затем нажмите /disconnect (удалит локальную переписку и память) и /connect.")
+		msg := l.failure(err)
+		if trace := agent.TraceOf(ctx); trace != nil {
+			trace.Errors = append(trace.Errors, err.Error())
 		}
 		notify, stop := context.WithTimeout(parent, 5*time.Second)
 		defer stop()
@@ -264,7 +266,13 @@ func (t *turn) respond(text string) error {
 	if err := t.ensureAccess(t.ctx); err != nil {
 		return err
 	}
+	if err := t.loadCatalog(t.ctx); err != nil {
+		return err
+	}
 	ctx := agent.WithRussian(t.ctx, bool(t.language))
+	if t.list != nil {
+		ctx = agent.WithCatalog(ctx, t.list)
+	}
 	if t.Photos != nil && time.Now().Before(t.Photos.Expires) {
 		ctx = agent.WithPhotos(ctx, len(t.Photos.IDs))
 	} else {
@@ -294,6 +302,11 @@ func (t *turn) respond(text string) error {
 func (t *turn) modelRead(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {
 	b, err := t.read(ctx, name, args)
 	if err == nil {
+		if t.list != nil {
+			if _, err = readResult(b); err != nil {
+				return nil, err
+			}
+		}
 		t.cards.collect(name, b)
 	}
 	return b, err
@@ -309,20 +322,35 @@ func (t *turn) refresh(ctx context.Context) error {
 }
 
 func (t *turn) call(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {
+	if t.list != nil && !t.list[name].Valid(args) {
+		return nil, catalog.ErrInvalid
+	}
 	if err := t.ensureAccess(ctx); err != nil {
 		return nil, err
+	}
+	if trace := agent.TraceOf(ctx); trace != nil {
+		trace.Calls = append(trace.Calls, agent.Call{Name: name, Args: args})
 	}
 	return t.api.Call(ctx, t.Token.Access, name, args)
 }
 
 func (t *turn) read(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {
 
-	switch name {
-	case "tentura_field_search", "tentura_people_context", "tentura_person_get", "tentura_request_search", "tentura_inbox", "tentura_request_get":
-	default:
-		return nil, errors.New("operation outside read grant")
+	if t.list != nil {
+		if tool := t.list[name]; !tool.Read() || !tool.Valid(args) {
+			return nil, catalog.ErrInvalid
+		}
+	} else {
+		switch name {
+		case "tentura_field_search", "tentura_people_context", "tentura_person_get", "tentura_request_search", "tentura_inbox", "tentura_request_get":
+		default:
+			return nil, errors.New("operation outside read grant")
+		}
 	}
 	b, err := t.call(ctx, name, args)
+	if err != nil && !errors.Is(err, tentura.ErrUnauthorized) {
+		return nil, errors.Join(errLookup, err)
+	}
 	if !errors.Is(err, tentura.ErrUnauthorized) {
 		return b, err
 	}

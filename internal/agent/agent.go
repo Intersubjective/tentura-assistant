@@ -4,6 +4,7 @@ package agent
 
 import (
 	"fmt"
+	"github.com/Intersubjective/tentura-assistant/internal/catalog"
 	"github.com/Intersubjective/tentura-assistant/internal/httpx"
 	"log/slog"
 	"os"
@@ -27,7 +28,7 @@ import (
 )
 
 const (
-	maxSteps         = 6
+	maxSteps         = 10
 	MaxInputBytes    = 8192
 	maxTextBytes     = 16384
 	maxToolBytes     = 32768
@@ -37,7 +38,7 @@ const (
 	maxMemories      = 16
 	maxHistoryBytes  = 2048
 	maxMemoryBytes   = 1024
-	askTimeout       = 45 * time.Second
+	askTimeout       = 72 * time.Second
 )
 
 var (
@@ -74,9 +75,10 @@ type Reply struct {
 
 // Agent is safe for concurrent Ask calls. It holds no conversation or approvals.
 type Agent struct {
-	client openai.Client
-	model  string
-	tools  []toolSpec
+	client    openai.Client
+	model     string
+	tools     []toolSpec
+	selection *selection
 }
 
 // New configures a single OpenAI-compatible endpoint. HTTP is allowed only for
@@ -146,7 +148,7 @@ func WithRussian(ctx context.Context, russian bool) context.Context {
 
 // Ask runs a bounded tool loop. read must be bound by the caller to the current
 // authenticated user and enforce authorization (including tentura.read). It is
-// invoked only with the six fixed read names and validated, typed arguments.
+// invoked only with validated arguments from the per-turn read grant.
 // A read callback must honor ctx. Errors from it or the upstream are never exposed.
 func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, input string, read func(context.Context, string, map[string]any) (json.RawMessage, error)) (Reply, error) {
 	if !a.validInput(ctx, input) {
@@ -157,6 +159,10 @@ func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, i
 	turnAgent, prompt, err := a.withPhotoTools(ctx)
 	if err != nil {
 		return Reply{}, err
+	}
+	if list, ok := ctx.Value(listKey{}).(catalog.List); ok {
+		turnAgent = turnAgent.withCatalog(list)
+		prompt += selectPrompt
 	}
 	lang := "English"
 	if ctx.Value(languageKey{}) == true {
@@ -173,11 +179,15 @@ func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, i
 		if len(message.ToolCalls) == 0 || d.proposal != nil {
 			return Reply{Text: message.Content, Proposal: d.proposal}, nil
 		}
-		envelope, next, err := executeRead(ctx, step, d, page, read)
-		if err != nil {
-			return Reply{}, err
+		var envelope []byte
+		if d.selected != nil {
+			envelope = turnAgent.selection.load(d.selected)
+		} else {
+			envelope, page, err = executeRead(ctx, step, d, page, read)
+			if err != nil {
+				return Reply{}, err
+			}
 		}
-		page = next // Every read replaces or clears the previous continuation.
 		call := message.ToolCalls[0]
 		assistant := openai.ChatCompletionMessageParamOfAssistant(message.Content)
 		assistant.OfAssistant.ToolCalls = []openai.ChatCompletionMessageToolCallUnionParam{call.ToParam()}
@@ -203,7 +213,22 @@ func (a *Agent) completeTurn(ctx context.Context, messages []openai.ChatCompleti
 		debugError("completion request", err)
 		return openai.ChatCompletionMessage{}, decision{}, httpx.SafeError(ctx, errUpstream)
 	}
+	if trace := TraceOf(ctx); trace != nil {
+		trace.Steps++
+		if completion != nil {
+			trace.Input += completion.Usage.PromptTokens
+			trace.Output += completion.Usage.CompletionTokens
+		}
+		if a.selection != nil {
+			trace.Selected = append(trace.Selected, a.selection.loaded)
+		}
+	}
 	message, err := completionMessage(completion)
+	if trace := TraceOf(ctx); trace != nil {
+		for _, c := range message.ToolCalls {
+			trace.Proposed = append(trace.Proposed, ModelCall{c.Function.Name, c.Function.Arguments})
+		}
+	}
 	if err != nil {
 		debugError("completion rejected ("+describe(completion)+")", err)
 	}
@@ -266,6 +291,7 @@ func executeRead(ctx context.Context, step int, d decision, page *pageState, rea
 		}
 		d.readName, d.args = page.readName, maps.Clone(page.args)
 		d.args["cursor"] = page.cursor
+		d.pageable = true
 	}
 	if read == nil {
 		return nil, nil, errRead
@@ -273,6 +299,9 @@ func executeRead(ctx context.Context, step int, d decision, page *pageState, rea
 	result, err := read(ctx, d.readName, maps.Clone(d.args))
 	if err != nil {
 		debugError("read "+d.readName, err)
+		if _, ok := ctx.Value(listKey{}).(catalog.List); ok {
+			return nil, nil, err
+		}
 		return nil, nil, httpx.SafeError(ctx, errRead)
 	}
 	return toolEnvelope(d, result)
@@ -333,4 +362,21 @@ func describe(c *openai.ChatCompletion) string {
 	}
 	ch := c.Choices[0]
 	return fmt.Sprintf("choices=%d finish=%s calls=%d content=%d", len(c.Choices), ch.FinishReason, len(ch.Message.ToolCalls), len(ch.Message.Content))
+}
+
+// Failure classifies internal failures without disclosing model or user data.
+func Failure(err error) string {
+	switch {
+	case errors.Is(err, errTool):
+		return "arguments"
+	case errors.Is(err, errLimit):
+		return "steps"
+	case errors.Is(err, errRead):
+		return "result"
+	case errors.Is(err, errInput):
+		return "input"
+	case errors.Is(err, errResponse), errors.Is(err, errUpstream):
+		return "model"
+	}
+	return ""
 }

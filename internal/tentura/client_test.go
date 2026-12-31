@@ -67,7 +67,7 @@ func TestAuthorize(t *testing.T) {
 	if u.Scheme != "https" || u.Host != "tentura.example" || u.Path != "/oauth/authorize" {
 		t.Fatalf("wrong endpoint: %s", u)
 	}
-	want := url.Values{"response_type": {"code"}, "client_id": {testID}, "redirect_uri": {testRedirect}, "state": {"opaque state + &"}, "code_challenge": {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"}, "code_challenge_method": {"S256"}, "resource": {"https://tentura.example/mcp"}, "scope": {"tentura.read requests.write"}}
+	want := url.Values{"response_type": {"code"}, "client_id": {testID}, "redirect_uri": {testRedirect}, "state": {"opaque state + &"}, "code_challenge": {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"}, "code_challenge_method": {"S256"}, "resource": {"https://tentura.example/mcp"}, "scope": {Scopes}}
 	if !reflect.DeepEqual(u.Query(), want) {
 		t.Fatalf("query = %v, want %v", u.Query(), want)
 	}

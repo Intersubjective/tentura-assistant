@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"github.com/Intersubjective/tentura-assistant/internal/telegram"
+	"github.com/Intersubjective/tentura-assistant/internal/tentura"
 	"html/template"
 	"net/http"
 	"time"
@@ -62,7 +63,7 @@ func (a *App) HTTP() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
 	mux.HandleFunc("GET "+ClientPath, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"client_id": a.public + ClientPath, "client_name": "Tentura Assistant", "redirect_uris": []string{a.public + CallbackPath}, "token_endpoint_auth_method": "none", "grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"client_id": a.public + ClientPath, "client_name": "Tentura Assistant", "scope": tentura.Scopes, "redirect_uris": []string{a.public + CallbackPath}, "token_endpoint_auth_method": "none", "grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}})
 	})
 	mux.HandleFunc("GET "+CallbackPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

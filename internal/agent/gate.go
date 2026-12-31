@@ -38,6 +38,8 @@ type decision struct {
 	args     map[string]any
 	proposal *Proposal
 	nextPage bool
+	selected []string
+	pageable bool
 }
 
 type queryArgs struct {
@@ -113,6 +115,9 @@ func (a *Agent) toolParams() []openai.ChatCompletionToolUnionParam {
 		}
 		tools = append(tools, openai.ChatCompletionToolUnionParam{OfFunction: &openai.ChatCompletionFunctionToolParam{Function: shared.FunctionDefinitionParam{Name: s.name, Description: openai.String(s.description), Strict: openai.Bool(true), Parameters: params}}})
 	}
+	if a.selection != nil {
+		return a.selection.params(tools)
+	}
 	return tools
 }
 
@@ -121,6 +126,13 @@ func (a *Agent) toolParams() []openai.ChatCompletionToolUnionParam {
 func (a *Agent) gate(name, args string) (decision, error) {
 	if len(args) > maxArgumentBytes || !utf8.ValidString(args) {
 		return decision{}, errTool
+	}
+	if a.selection != nil && (name == "load_tools" || strings.HasPrefix(name, "tentura_")) {
+		v, err := strictObject(args)
+		if err != nil {
+			return decision{}, errTool
+		}
+		return a.selection.gate(name, v)
 	}
 	spec := a.findTool(name)
 	if spec == nil {
