@@ -49,6 +49,16 @@ func (t *turn) offer(p agent.Proposal) error {
 		if !validDraft(p) {
 			return t.say(t.tr("Use a title of 3–60 characters and a description up to 2048 characters.", "Заголовок должен содержать 3–60 символов, описание — до 2048."))
 		}
+		// A draft is private and editable: save it at once. Publication
+		// still needs its own approval.
+		t.Pending = nil
+		if err := t.save(); err != nil {
+			return err
+		}
+		if err := t.ensureAccess(t.ctx); err != nil {
+			return err
+		}
+		return t.draft(&approval{Proposal: p, Nonce: rand.Text()})
 	default:
 		return errors.New("unknown proposal")
 	}

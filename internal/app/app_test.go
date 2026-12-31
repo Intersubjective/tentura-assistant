@@ -242,10 +242,9 @@ func TestTwoDistinctPublicationApprovals(t *testing.T) {
 	a, f := setup()
 	f.connect(t, a, 1)
 	f.send(a, 1, "draft")
-	if len(f.calls) != 0 || !strings.Contains(f.text, "Body") {
-		t.Fatal("premature write")
+	if len(f.calls) != 1 || !strings.Contains(f.text, "Body") {
+		t.Fatal("private draft not saved", f.calls)
 	}
-	f.send(a, 1, f.button(t))
 	publish := f.button(t)
 	if strings.Contains(fmt.Sprint(f.calls), "publish") {
 		t.Fatal("early publish")
@@ -268,15 +267,13 @@ func TestTwoDistinctPublicationApprovals(t *testing.T) {
 func TestChangedDraftAndFailedPersistenceBlockWrites(t *testing.T) {
 	a, f := setup()
 	f.connect(t, a, 1)
-	f.send(a, 1, "draft")
-	ok := f.button(t)
 	f.failSave = true
-	f.send(a, 1, ok)
+	f.send(a, 1, "draft")
 	if len(f.calls) != 0 {
 		t.Fatal(f.calls)
 	}
 	f.failSave = false
-	f.send(a, 1, ok)
+	f.send(a, 1, "draft")
 	f.change = true
 	f.send(a, 1, f.button(t))
 	if strings.Contains(fmt.Sprint(f.calls), "publish") {
@@ -288,7 +285,6 @@ func TestPublishIsExplicitAboutCurrentVersionAndServerWarnings(t *testing.T) {
 	a, f := setup()
 	f.connect(t, a, 1)
 	f.send(a, 1, "draft")
-	f.send(a, 1, f.button(t))
 	if strings.Contains(f.text, "B123") || !strings.Contains(f.text, "My title") || !strings.Contains(f.text, "current version") {
 		t.Errorf("unclear binding: %s", f.text)
 	}
@@ -385,8 +381,6 @@ func TestApprovalBoundariesAndReceipts(t *testing.T) {
 	a, f := setup()
 	tr := &turn{App: a, ctx: t.Context(), user: 1}
 	for _, p := range []agent.Proposal{
-		{Kind: "draft_request", Title: "abc", Description: strings.Repeat("x", 2048)},
-		{Kind: "draft_request", Title: strings.Repeat("a", 60), Description: "text"},
 		{Kind: "remember", Content: strings.Repeat("x", 1024)},
 	} {
 		f.buttons = nil
@@ -399,6 +393,9 @@ func TestApprovalBoundariesAndReceipts(t *testing.T) {
 	f.send(a, 2, f.button(t))
 	if !strings.HasPrefix(f.text, "Remembered.") {
 		t.Fatal(f.text)
+	}
+	if !validDraft(agent.Proposal{Title: "abc", Description: strings.Repeat("x", 2048)}) || !validDraft(agent.Proposal{Title: strings.Repeat("a", 60)}) {
+		t.Fatal("draft boundary rejected")
 	}
 	f.send(a, 2, "draft")
 	f.send(a, 2, strings.Replace(f.button(t), "yes:", "no:", 1))
@@ -417,7 +414,6 @@ func TestRefusalsCannotBecomeSuccess(t *testing.T) {
 	a.api = malformedDraft{f}
 	f.connect(t, a, 1)
 	f.send(a, 1, "draft")
-	f.send(a, 1, f.button(t))
 	if len(f.buttons) != 0 || !strings.Contains(f.text, "did not accept") {
 		t.Fatal(f.text)
 	}

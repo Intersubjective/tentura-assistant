@@ -49,7 +49,7 @@ func TestVoiceApprovalAndLimits(t *testing.T) {
 		t.Fatal("premature download")
 	}
 	send()
-	if f.asks != 1 || len(f.calls) != 0 || bot.messages[len(bot.messages)-2] != "Transcript: draft" || strings.Contains(string(f.data[1]), voice.FileID) {
+	if f.asks != 1 || len(f.calls) != 1 || bot.messages[len(bot.messages)-2] != "Transcript: draft" || strings.Contains(string(f.data[1]), voice.FileID) {
 		t.Fatal(bot.messages)
 	}
 	button := f.button(t)
@@ -57,8 +57,7 @@ func TestVoiceApprovalAndLimits(t *testing.T) {
 	if downloads != 1 {
 		t.Fatal("duplicate")
 	}
-	f.send(a, 1, button)
-	if len(f.calls) != 1 || f.calls[0] != "tentura_request_draft" {
+	if button == "" || len(f.calls) != 1 || f.calls[0] != "tentura_request_draft" {
 		t.Fatal(f.calls)
 	}
 	transcript = "/disconnect"

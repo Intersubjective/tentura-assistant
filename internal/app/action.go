@@ -345,6 +345,13 @@ func (t *turn) offerAction(p agent.Proposal) error {
 	}
 	p.Title = t.tr(tool.Title, tool.Russian())
 	p.Description = body
+	if personal(tool) {
+		t.Pending = nil
+		if err := t.save(); err != nil {
+			return err
+		}
+		return t.executeAction(&approval{Proposal: p})
+	}
 	return t.prompt(approval{Proposal: p})
 }
 
