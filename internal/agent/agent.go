@@ -179,6 +179,7 @@ func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, i
 	refs, _ := ctx.Value(recentKey{}).([]Reference)
 	if list, ok := ctx.Value(listKey{}).(catalog.List); ok {
 		turnAgent = turnAgent.withCatalog(scopedCatalog(list, input))
+		turnAgent.limitDrafts(input, refs, ctx.Value(photoCountKey{}) != nil)
 		turnAgent.selection.focus(input, refs...)
 		prompt += selectPrompt + turnAgent.selection.permissions()
 	}

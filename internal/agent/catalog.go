@@ -30,7 +30,7 @@ const selectPrompt = `
 Answer briefly, without internal IDs, numeric codes, or unsolicited actions. Use fresh Tentura data for every factual follow-up, not a reconstruction from history. Call ONE function per step. Call already loaded functions directly. For missing functions use load_tools with up to eight short names together (replaces previous batch). Never guess IDs or results. Don't send cursors or repeat an identical read.
 Find a Request by title via request_search (no author filter unless asked); also try requests_list or field_search for shared requests. Open with request_get. Resolve ambiguous matches before acting. Reuse an unambiguous request ID from context for reads. For contacts use people_list with the nominative name then person_get for a card. Resolve userId to names, not guesses.
 Always read request_plan for a saved plan, discussion_read for recent chat (quote only nonempty body.text with its own authorTitle; event payloads, offerNote and joinedUserId are NOT messages), request_participants for current helpers, request_offers for offers and my_help_offer for my own offer. In offer records admissionAction=1 with stakeState=2 indicates accepted; null with stakeState=1 indicates pending. status=0 alone cannot distinguish them. Never infer the contents of an offer from those fields.
-For explicit changes only, resolve targets via reads THIS TURN and call the matching write function to PROPOSE; the app handles execution and approval. A Post (пост) and a Request (запрос) are different things. For a new Post always save post_draft(body) ONCE first, never draft_request. A saved draft already has post_id. Read post_list (status 0 active, 3 draft), then post_get for rootExcerpt. For a draft only, propose post_publish(post_id, original body, recipient_ids). An active Post CANNOT be forwarded here (request_share is only for Requests, repeat post_publish sends nothing). Still read post_recipients to list eligible people and explain the app is required. Never make a copy. For either, read post_get then post_recipients first; for всей сети use ALL eligible IDs across pages, for names only matching people. If incomplete, ambiguous or unavailable, explain rather than substituting. Never set preapprove. For a new Request use draft_request; for a profile name use profile_update; for personal tags person_tag_create. Never propose destructive or irreversible actions (including delete, block, remove, withdraw, cancel, close, leave, revoke, ban or bulk replacement), even indirectly. Tell the user to do those in the Tentura app. Never substitute or suggest a broader action (one item never means a whole Request or all); if exact scope unavailable explain the limitation, if ambiguous ask.`
+When listing helpers skip person_get for the viewer (self); resolve other names via people_list. A Post has no comment tool here; never substitute a Request discussion. For explicit changes only, resolve targets via reads THIS TURN and call the matching write function to PROPOSE; the app handles execution and approval. A Post (пост) and a Request (запрос) are different things. For a new Post always save post_draft(body) ONCE first, never draft_request. A saved draft already has post_id. Read post_list (status 0 active, 3 draft), then post_get for rootExcerpt. For a draft only, propose post_publish(post_id, original body, recipient_ids). An active Post CANNOT be forwarded here (request_share is only for Requests, repeat post_publish sends nothing). Still read post_recipients to list eligible people and explain the app is required. Never make a copy. For either, read post_get then post_recipients first; for всей сети use ALL eligible IDs across pages, for names only matching people. If incomplete, ambiguous or unavailable, explain rather than substituting. Never set preapprove. For a new Request use draft_request; for a profile name use profile_update; for personal tags person_tag_create. Never propose destructive or irreversible actions (including delete, block, remove, withdraw, cancel, close, leave, revoke, ban or bulk replacement), even indirectly. Tell the user to do those in the Tentura app. Never substitute or suggest a broader action (one item never means a whole Request or all); if exact scope unavailable explain the limitation, if ambiguous ask.`
 
 // postWord matches «пост» in its cases and "post", not «поставь» or «после».
 var postWord = regexp.MustCompile(`(^|[^\p{L}])(пост(а|у|ом|е|ы|ов|ам|ами|ах)?|posts?)([^\p{L}]|$)`)
@@ -38,6 +38,14 @@ var postWord = regexp.MustCompile(`(^|[^\p{L}])(пост(а|у|ом|е|ы|ов|�
 // DEV's schemas often have no description. Add local usage notes, not
 // replacement schemas: authorization and argument validation stay server-driven.
 var usage = map[string]string{
+	"attention":            "Notifications and what requires my attention (уведомления, внимание), not inbox. Summarize counts and topics without technical fields.",
+	"my_work":              "Моя работа: всё что в работе, чем занимаюсь.",
+	"person_statements":    "Reviews ABOUT this person (что про него пишут), NOT statements written BY them.",
+	"statement_reviews":    "Отзывы ОБО МНЕ, including pending statements.",
+	"statements_own":       "Отзывы written BY me about others.",
+	"statement_submit":     "When asked to write about someone (напиши про неё), propose their review here with subject_id from person_get.",
+	"tags_list":            "My personal people tags (теги, метки). Resolve tagId here before assigning; never invent IDs.",
+	"discussion_post":      "Reply to a Request chat: scope=discussion, body=message. NOT for a Post.",
 	"request_state":        "Current Request status and viewer relation (not offer status).",
 	"request_participants": "These are actual participants (кто помогает, участники); list them regardless of numeric status. Resolve userId with person_get.",
 	"request_offers":       "Author's help offers (предложения помощи), including admitted ones. Check admissionAction and stakeState, not status alone. Match userId before offer_accept.",
@@ -82,6 +90,33 @@ func (s *selection) focus(input string, refs ...Reference) {
 	} else if has("запрос", "заявк", "request") {
 		kind = "request"
 	}
+	// An explicit section or action takes priority over a stale subject.
+	if has("вниман", "уведом", "attention") {
+		add("attention")
+	}
+	if has("работ", "занимаюсь", "my work") {
+		add("my_work")
+	}
+	if has("входящ", "inbox") {
+		add("inbox")
+	}
+	if has("отзыв", "пишут", "написали", "про не", "про него", "про неё", "обо мне", "напиши про") {
+		add("person_statements", "statement_reviews", "statements_own", "statement_submit", "person_get", "people_list")
+	}
+	if has("тег", "метк", "tag") {
+		add("tags_list", "person_tags_of", "people_list", "person_tag_create", "person_tag_members_apply")
+	}
+	if has("карт", "спряч", "закрепи") && !has("факт") {
+		add("people_list", "person_get", "field_search", "field_pin", "field_hide", "field_unhide")
+	}
+	if kind == "request" {
+		if has("ответь", "напиши", "чат", "сообщени") {
+			add("discussion_post", "discussion_read")
+		}
+		if has("отправ", "перешл", "пересл") {
+			add("request_forward_candidates", "request_share")
+		}
+	}
 	switch kind {
 	case "post":
 		add("post_get", "post_list", "post_recipients", "post_publish", "post_draft", "people_list", "post_pin", "post_mute")
@@ -112,8 +147,8 @@ func (s *selection) focus(input string, refs ...Reference) {
 	if has("участ", "помога", "помощник", "команд", "participant") {
 		add("request_participants", "person_get", "people_list")
 	}
-	if has("предлож", "отклик", "кто что", "принял", "принят", "помощ", "помоч", "прими", "принять", "одобр", "offer", "help") {
-		add("request_search", "request_offers", "person_get", "request_participants", "people_list", "offer_accept", "offer_help")
+	if has("предлож", "отклик", "отозва", "кто что", "принял", "принят", "помощ", "помоч", "прими", "принять", "одобр", "offer", "help") {
+		add("request_search", "request_offers", "offer_accept", "offer_help", "person_get", "request_participants", "people_list")
 	}
 	if len(names) > 0 {
 		add("request_search", "requests_list")

@@ -3,6 +3,7 @@ package agent
 import (
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Intersubjective/tentura-assistant/internal/catalog"
@@ -24,4 +25,26 @@ func scopedCatalog(list catalog.List, input string) catalog.List {
 		delete(filtered, "tentura_attention_mark_request_seen")
 	}
 	return filtered
+}
+
+var forwarding = regexp.MustCompile(`(?i)(перешл|пересл|разошл|рассыл|forward|отправь (?:его|этот)|опубликуй (?:его|этот))`)
+
+// withCatalog owns fresh slices and a scoped catalogue. Remove creation from
+// both the schema and the gate when operating on an existing object.
+func (a *Agent) limitDrafts(input string, refs []Reference, photos bool) {
+	text := strings.ToLower(input)
+	post := postWord.MatchString(text)
+	for _, r := range refs {
+		if r.Last && r.Kind == "post" && !strings.Contains(text, "запрос") && forwarding.MatchString(text) {
+			post = true
+		}
+	}
+	if post || (photos && !strings.Contains(text, "созда") && !strings.Contains(text, "create")) {
+		delete(a.selection.list, "tentura_request_draft")
+		a.tools = slices.DeleteFunc(a.tools, func(t toolSpec) bool { return t.name == "draft_request" })
+	}
+	if forwarding.MatchString(text) && !strings.Contains(text, "напиши") && !strings.Contains(text, "созда") {
+		delete(a.selection.list, "tentura_post_draft")
+	}
+	a.selection.names = slices.DeleteFunc(a.selection.names, func(n string) bool { return a.selection.list["tentura_"+n] == nil })
 }

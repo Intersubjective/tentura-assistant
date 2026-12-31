@@ -347,6 +347,25 @@ func (t *turn) offerAction(p agent.Proposal) error {
 	} else if reason != "" {
 		return t.say(reason)
 	}
+	// Offer rows identify the helper only by userId. Resolve missing
+	// preview labels from fresh reads, not from remembered names.
+	if p.Tool == "tentura_offer_accept" || p.Tool == "tentura_statement_submit" || p.Tool == "tentura_offer_help" || p.Tool == "tentura_discussion_post" {
+		for _, key := range []string{"user_id", "subject_id", "request_id"} {
+			id, _ := p.Args[key].(string)
+			if _, known := t.names[id]; id == "" || known {
+				continue
+			}
+			tool, arg := "tentura_person_get", "person_id"
+			if key == "request_id" {
+				tool, arg = "tentura_request_get", key
+			}
+			if t.list[tool].Read() {
+				if _, err := t.modelRead(t.ctx, tool, map[string]any{arg: id}); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	body, ok := t.describe("", p.Args)
 	if !ok || len(utf16.Encode([]rune(body))) > 3400 {
 		return t.say(t.tr("I couldn't verify every target by name or fit the full preview. Specify one person or title, or use the Tentura app. Nothing changed.", "Не удалось проверить все имена и названия или уместить весь текст. Укажите одного человека или точное название либо используйте приложение Tentura. Ничего не изменено."))
