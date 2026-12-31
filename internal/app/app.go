@@ -54,9 +54,12 @@ func New(db repository, bot messenger, api remote, model assistant, public, issu
 }
 
 type state struct {
-	Token     tentura.Token
-	History   []agent.Message
-	Memories  []string
+	Token    tentura.Token
+	History  []agent.Message
+	Memories []string
+	// Task is the request behind the pending change; Steps counts continuations.
+	Task      string
+	Steps     int
 	Pending   *approval
 	Photos    *album
 	Window    time.Time
@@ -181,6 +184,7 @@ func (t *turn) command(text string) error {
 
 func (t *turn) clear() error {
 	t.History = nil
+	t.Task = ""
 	t.Photos = nil
 	t.Pending = nil
 	if err := t.save(); err != nil {
@@ -284,8 +288,10 @@ func (t *turn) respond(text string) error {
 		return err
 	}
 	if reply.Proposal != nil {
+		t.startTask(text, *reply.Proposal)
 		return t.offer(*reply.Proposal)
 	}
+	t.Task = ""
 	t.History = append(t.History, agent.Message{Role: "user", Content: text}, agent.Message{Role: "assistant", Content: reply.Text})
 	if n := len(t.History); n > 16 {
 		t.History = t.History[n-16:]

@@ -202,7 +202,10 @@ func (t *turn) attachStaged(p *approval) error {
 	if r.Code != "" || r.ID != p.RequestID {
 		return t.say(t.tr("Attachment not confirmed. Check the Request in Tentura.", "Добавление фото не подтверждено. Проверьте запрос в Tentura."))
 	}
-	return t.say(fmt.Sprintf(t.tr("Added %d photo(s) to %q.", "Добавлено фото: %d. Запрос «%s»."), len(p.Staged), p.Proposal.Title))
+	if err := t.say(fmt.Sprintf(t.tr("Added %d photo(s) to %q.", "Добавлено фото: %d. Запрос «%s»."), len(p.Staged), p.Proposal.Title)); err != nil {
+		return err
+	}
+	return t.followUp(fmt.Sprintf("added %d photo(s) to the Request %q, request_id %s", len(p.Staged), p.Proposal.Title, p.RequestID))
 }
 
 func (t *turn) stagePhoto(request, file string, number int) (string, error) {

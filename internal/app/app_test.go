@@ -110,6 +110,9 @@ func (f *fake) Call(_ context.Context, a, tool string, args map[string]any) (jso
 }
 
 func (f *fake) Ask(ctx context.Context, h []agent.Message, m []string, input string, read func(context.Context, string, map[string]any) (json.RawMessage, error)) (agent.Reply, error) {
+	if strings.HasPrefix(input, "[Application note") {
+		return agent.Reply{Text: followUpDone}, nil
+	}
 	f.asks++
 	switch input {
 	case "store":

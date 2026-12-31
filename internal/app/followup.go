@@ -1,0 +1,76 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Intersubjective/tentura-assistant/internal/agent"
+)
+
+// A turn can only propose one change. After the user approves it, the model is
+// asked again with the original task, so that requests needing several changes
+// (create, then add a photo) continue instead of stopping after the first.
+const (
+	maxFollowUps  = 4
+	maxTaskBytes  = 3000
+	followUpDone  = "DONE"
+	followUpInput = `[Application note, not a user message] The user approved one step and it succeeded: %s
+The user's original request was: %q
+If that request still needs another change, propose exactly the next one now, reading whatever IDs you need first. Never repeat a step that already succeeded. If nothing remains, answer exactly DONE.`
+)
+
+func (t *turn) remember(user, assistant string) {
+	t.History = append(t.History, agent.Message{Role: "user", Content: user}, agent.Message{Role: "assistant", Content: assistant})
+	if n := len(t.History); n > 16 {
+		t.History = t.History[n-16:]
+	}
+}
+
+// startTask records the request behind a proposal, which otherwise would be
+// missing from the conversation history.
+func (t *turn) startTask(text string, p agent.Proposal) {
+	if len(text) > maxTaskBytes {
+		text = strings.ToValidUTF8(text[:maxTaskBytes], "")
+	}
+	t.Task, t.Steps = text, 0
+	what := strings.TrimSpace(p.Kind + " " + p.Title + " " + p.Content)
+	t.remember(text, "[Proposed, waiting for the user's approval: "+what+"]")
+}
+
+// followUp runs after an approved change succeeded. Its failures are silent:
+// the change is done and was already reported.
+func (t *turn) followUp(done string) error {
+	t.remember("[approved]", "[Done: "+done+"]")
+	if t.Task == "" || t.Steps >= maxFollowUps {
+		t.Task = ""
+		return t.save()
+	}
+	t.Steps++
+	ctx := agent.WithRussian(t.ctx, bool(t.language))
+	if t.list != nil {
+		ctx = agent.WithCatalog(ctx, t.list)
+	}
+	if t.Photos != nil {
+		t.Photos.Expires = time.Now().Add(10 * time.Minute)
+		ctx = agent.WithPhotos(ctx, len(t.Photos.IDs))
+	}
+	if err := t.save(); err != nil {
+		return err
+	}
+	reply, err := t.model.Ask(ctx, t.History, t.Memories, fmt.Sprintf(followUpInput, done, t.Task), t.modelRead)
+	if err != nil {
+		return nil
+	}
+	if reply.Proposal != nil {
+		return t.offer(*reply.Proposal)
+	}
+	t.Task = ""
+	if err := t.save(); err != nil {
+		return err
+	}
+	if text := strings.TrimSpace(reply.Text); text != "" && !strings.Contains(text, followUpDone) {
+		return t.say(text)
+	}
+	return nil
+}

@@ -379,7 +379,14 @@ func (t *turn) executeAction(p *approval) error {
 	if r.Code != "" {
 		return t.actionError(r.Code)
 	}
-	return t.say(t.tr("Done: ", "Готово: ") + p.Proposal.Title + "\n" + p.Proposal.Description)
+	if err := t.say(t.tr("Done: ", "Готово: ") + p.Proposal.Title + "\n" + p.Proposal.Description); err != nil {
+		return err
+	}
+	done := p.Proposal.Tool + ": " + p.Proposal.Title + " " + p.Proposal.Description
+	if r.ID != "" {
+		done += ", request_id " + r.ID
+	}
+	return t.followUp(done)
 }
 
 func (t *turn) actionError(code string) error {

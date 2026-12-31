@@ -28,6 +28,9 @@ func (f *photoFake) DownloadPhoto(_ context.Context, id string) ([]byte, error) 
 }
 
 func (f *photoFake) Ask(_ context.Context, _ []agent.Message, _ []string, input string, _ func(context.Context, string, map[string]any) (json.RawMessage, error)) (agent.Reply, error) {
+	if strings.HasPrefix(input, "[Application note") {
+		return agent.Reply{Text: followUpDone}, nil
+	}
 	if input != "upload" {
 		return agent.Reply{Text: "which Request?"}, nil
 	}

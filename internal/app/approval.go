@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -101,6 +102,7 @@ func (t *turn) decide(data string) error {
 	}
 	t.Pending = nil
 	if choice == "no" {
+		t.Task = ""
 		if err := t.save(); err != nil {
 			return err
 		}
@@ -213,7 +215,10 @@ func (t *turn) publicationResult(p *approval, r writeResult) error {
 	if r.Code != "" || r.ID != p.RequestID {
 		return t.say(t.tr("Publication was not confirmed. Check the draft in Tentura.", "Публикация не подтверждена. Проверьте черновик в Tentura."))
 	}
-	return t.say(t.tr("Published in Tentura. Request ID: ", "Запрос опубликован в Tentura: ") + r.ID)
+	if err := t.say(t.tr("Published in Tentura. Request ID: ", "Запрос опубликован в Tentura: ") + r.ID); err != nil {
+		return err
+	}
+	return t.followUp(fmt.Sprintf("published the Request %q, request_id %s", p.Proposal.Title, r.ID))
 }
 
 type authoredText struct {
