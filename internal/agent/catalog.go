@@ -77,12 +77,19 @@ func (s *selection) gate(name string, v map[string]any) (decision, error) {
 		for _, n := range names {
 			k, _ := n.(string)
 			full := "tentura_" + strings.TrimPrefix(k, "tentura_")
+			// Built-in tools are not in the catalogue and need no loading; a
+			// model that names one must not lose the turn. Anything unknown or
+			// forbidden is simply not loaded.
 			if !s.list[full].Available() {
-				return decision{}, errTool
+				continue
 			}
 			if !contains(selected, full) {
 				selected = append(selected, full)
 			}
+		}
+		// Nothing loadable was named: keep the current selection.
+		if selected == nil {
+			selected = append([]string{}, s.loaded...)
 		}
 		return decision{selected: selected}, nil
 	}

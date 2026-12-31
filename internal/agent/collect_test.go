@@ -26,3 +26,11 @@ func TestCollectPagesReadsTheWholeList(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLoadingABuiltInNameKeepsTheSelection(t *testing.T) {
+	s := &selection{loaded: []string{"tentura_inbox"}}
+	d, err := s.gate("load_tools", map[string]any{"names": []any{"append_photos"}})
+	if err != nil || len(d.selected) != 1 || d.selected[0] != "tentura_inbox" {
+		t.Fatal(d, err)
+	}
+}
