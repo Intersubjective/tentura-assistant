@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -86,6 +87,9 @@ func (a *App) Handle(parent context.Context, e telegram.Event) {
 	if err != nil {
 		// Upstream errors can include credentials, URL query strings or chat content.
 		slog.Warn("chat turn failed")
+		if os.Getenv("LOG_ERROR_DETAILS") == "true" {
+			slog.Warn("chat turn cause", "error", err.Error())
+		}
 		msg := "Could not complete the request. Check Tentura before repeating an action."
 		if errors.Is(err, tentura.ErrUnauthorized) {
 			msg = "Tentura access expired. Review /memory first. To reconnect, use /disconnect (erases local chat and memories), then /connect."

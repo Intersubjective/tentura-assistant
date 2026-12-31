@@ -3,7 +3,10 @@
 package agent
 
 import (
+	"fmt"
 	"github.com/Intersubjective/tentura-assistant/internal/httpx"
+	"log/slog"
+	"os"
 
 	"bytes"
 	"context"
@@ -169,6 +172,7 @@ func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, i
 		assistant.OfAssistant.ToolCalls = []openai.ChatCompletionMessageToolCallUnionParam{call.ToParam()}
 		messages = append(messages, assistant, openai.ToolMessage(string(envelope), call.ID))
 	}
+	debugError("ask", errLimit)
 	return Reply{}, errLimit
 }
 
@@ -185,15 +189,20 @@ func (a *Agent) completeTurn(ctx context.Context, messages []openai.ChatCompleti
 		ParallelToolCalls: openai.Bool(false), MaxCompletionTokens: openai.Int(2048),
 	})
 	if err != nil {
+		debugError("completion request", err)
 		return openai.ChatCompletionMessage{}, decision{}, httpx.SafeError(ctx, errUpstream)
 	}
 	message, err := completionMessage(completion)
+	if err != nil {
+		debugError("completion rejected ("+describe(completion)+")", err)
+	}
 	if err != nil || len(message.ToolCalls) == 0 {
 		return message, decision{}, err
 	}
 	call := message.ToolCalls[0]
 	d, err := a.gate(call.Function.Name, call.Function.Arguments)
 	if err != nil {
+		debugError("tool gate "+call.Function.Name+" args="+clip(call.Function.Arguments, 600), err)
 		return message, decision{}, errTool
 	}
 	return message, d, ctx.Err()
@@ -252,6 +261,7 @@ func executeRead(ctx context.Context, step int, d decision, page *pageState, rea
 	}
 	result, err := read(ctx, d.readName, maps.Clone(d.args))
 	if err != nil {
+		debugError("read "+d.readName, err)
 		return nil, nil, httpx.SafeError(ctx, errRead)
 	}
 	return toolEnvelope(d, result)
@@ -296,4 +306,20 @@ func boundResponse(req *http.Request, next option.MiddlewareNext) (*http.Respons
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	return resp, nil
+}
+
+// debugError writes the cause of a failed turn. It is off unless
+// LOG_ERROR_DETAILS=true, because causes can quote chat content.
+func debugError(where string, err error) {
+	if os.Getenv("LOG_ERROR_DETAILS") == "true" {
+		slog.Warn("turn error", "where", where, "error", clip(err.Error(), 1500))
+	}
+}
+
+func describe(c *openai.ChatCompletion) string {
+	if c == nil || len(c.Choices) == 0 {
+		return "no choices"
+	}
+	ch := c.Choices[0]
+	return fmt.Sprintf("choices=%d finish=%s calls=%d content=%d", len(c.Choices), ch.FinishReason, len(ch.Message.ToolCalls), len(ch.Message.Content))
 }
