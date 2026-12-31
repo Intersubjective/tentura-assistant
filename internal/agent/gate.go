@@ -89,7 +89,7 @@ func newTools() ([]toolSpec, error) {
 		{name: "tentura_request_get", description: "Read a Request the authenticated user is authorized to see.", action: requestGet, schema: object(map[string]*jsonschema.Schema{"request_id": text(128)})},
 		{name: "next_page", description: "Read the next page of the latest search or inbox read in this turn, only when has_more is true. No arguments.", action: nextPage, schema: object(map[string]*jsonschema.Schema{})},
 		{name: "remember", description: "Propose remembering content explicitly requested by the user. Requires application approval; does not store it.", action: remember, schema: object(map[string]*jsonschema.Schema{"content": text(1024)})},
-		{name: "draft_request", description: "Propose a Request draft requested by the user. Requires application approval; does not publish it.", action: draftRequest, schema: object(map[string]*jsonschema.Schema{"title": title, "description": text(2048)})},
+		{name: "draft_request", description: "Propose a Request (запрос) draft requested by the user. Never for a Post (пост): use post_draft. Requires application approval; does not publish it.", action: draftRequest, schema: object(map[string]*jsonschema.Schema{"title": title, "description": text(2048)})},
 	}
 	for i := range specs {
 		resolved, err := specs[i].schema.Resolve(nil)
