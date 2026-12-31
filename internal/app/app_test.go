@@ -446,3 +446,30 @@ func TestExpiredGrantBeforePlainChat(t *testing.T) {
 		t.Fatal("did not persist refreshed session")
 	}
 }
+
+type shutdownBot struct {
+	*fake
+	live bool
+}
+
+func (b *shutdownBot) Send(ctx context.Context, user int64, text string, buttons []telegram.Button) error {
+	deadline, ok := ctx.Deadline()
+	b.live = ctx.Err() == nil && ok && time.Until(deadline) <= 5*time.Second
+	return b.fake.Send(ctx, user, text, buttons)
+}
+
+func (b *shutdownBot) Claim(ctx context.Context, id int64) (bool, error) { return false, ctx.Err() }
+
+func TestShutdownNotification(t *testing.T) {
+	for input, want := range map[string]string{"Привет": "Повторите сообщение", "Hello": "repeat your message"} {
+		a, f := setup()
+		b := &shutdownBot{fake: f}
+		a.db, a.bot = b, b
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		a.Handle(ctx, telegram.Event{User: 42, Text: input})
+		if !b.live || !strings.Contains(f.text, want) {
+			t.Fatalf("live=%v text=%s", b.live, f.text)
+		}
+	}
+}

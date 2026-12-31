@@ -84,6 +84,7 @@ func (a *App) Handle(parent context.Context, e telegram.Event) {
 	}
 	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
 	defer cancel()
+	t := &turn{language: locale(e.Language), App: a, ctx: ctx, user: e.User}
 	claimed, err := a.db.Claim(ctx, e.ID)
 	if err == nil && !claimed {
 		return
@@ -96,7 +97,7 @@ func (a *App) Handle(parent context.Context, e telegram.Event) {
 	}
 	if err == nil {
 		err = a.db.WithLock(ctx, e.User, func() error {
-			return a.process(ctx, e)
+			return t.process(e)
 		})
 	}
 	if err != nil {
@@ -105,12 +106,18 @@ func (a *App) Handle(parent context.Context, e telegram.Event) {
 		if os.Getenv("LOG_ERROR_DETAILS") == "true" {
 			slog.Warn("chat turn cause", "error", err.Error())
 		}
-		l := locale(e.Language)
-		msg := l.failure(err)
+		msg := t.failure(err)
+		if errors.Is(parent.Err(), context.Canceled) {
+			// The lock or even Claim can be interrupted before respond sees the text.
+			if !strings.HasPrefix(e.Text, "/") {
+				t.hearLanguage(e.Text)
+			}
+			msg = t.tr("I'm restarting. Please repeat your message shortly. Check Tentura before repeating an action.", "Бот перезапускается. Повторите сообщение чуть позже. Перед повтором действия проверьте результат в Tentura.")
+		}
 		if trace := agent.TraceOf(ctx); trace != nil {
 			trace.Errors = append(trace.Errors, err.Error())
 		}
-		notify, stop := context.WithTimeout(parent, 5*time.Second)
+		notify, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 		defer stop()
 		_ = a.bot.Send(notify, e.User, msg, nil)
 	}
@@ -384,12 +391,12 @@ func (t *turn) read(ctx context.Context, name string, args map[string]any) (json
 	return t.call(ctx, name, args)
 }
 
-func (a *App) process(ctx context.Context, e telegram.Event) error {
-	b, v, err := a.db.Load(ctx, e.User)
+func (t *turn) process(e telegram.Event) error {
+	b, v, err := t.db.Load(t.ctx, e.User)
 	if err != nil {
 		return err
 	}
-	t := &turn{language: locale(e.Language), App: a, ctx: ctx, user: e.User, version: v}
+	t.version = v
 	if len(b) > 0 {
 		if err = json.Unmarshal(b, &t.state); err != nil {
 			return err
