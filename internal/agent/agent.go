@@ -97,12 +97,17 @@ func New(baseURL, apiKey, model string) (*Agent, error) {
 		IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second,
 		ResponseHeaderTimeout: 20 * time.Second, MaxResponseHeaderBytes: 32768,
 	}
-	httpClient := &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	httpClient := &http.Client{Transport: transport, Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	// Construct the service explicitly, avoiding ambient OPENAI_* configuration.
 	// The caller, not environment variables or the model, owns all credentials.
 	opts := []option.RequestOption{option.WithBaseURL(u.String()), option.WithAPIKey(apiKey), option.WithHTTPClient(httpClient), option.WithMaxRetries(0), option.WithMiddleware(boundResponse)}
 	if u.Scheme == "http" {
 		opts = append(opts, option.WithUnsafeAllowHTTP())
+	}
+	// OpenRouter models reason by default: on qwen3.7-flash that was over 90% of
+	// the output tokens and 5-30 s a call, against about 1 s without it.
+	if u.Hostname() == "openrouter.ai" {
+		opts = append(opts, option.WithJSONSet("reasoning.enabled", false))
 	}
 	client := openai.Client{Chat: openai.NewChatService(opts...)}
 	return &Agent{client: client, model: model, tools: tools}, nil
