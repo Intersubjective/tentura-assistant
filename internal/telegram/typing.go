@@ -2,6 +2,9 @@ package telegram
 
 import (
 	"context"
+	"log/slog"
+	"os"
+	"strings"
 	"time"
 
 	tgbot "github.com/go-telegram/bot"
@@ -19,7 +22,13 @@ func (b *Bot) Typing(ctx context.Context, user int64) (stop func()) {
 		defer tick.Stop()
 		for {
 			// The status is cosmetic: a failure must not affect the turn.
-			_, _ = b.api.SendChatAction(ctx, &tgbot.SendChatActionParams{ChatID: user, Action: models.ChatActionTyping})
+			ok, err := b.api.SendChatAction(ctx, &tgbot.SendChatActionParams{ChatID: user, Action: models.ChatActionTyping})
+			if os.Getenv("LOG_ERROR_DETAILS") == "true" && ctx.Err() == nil {
+				slog.Info("typing status", "ok", ok, "failed", err != nil)
+				if err != nil {
+					slog.Warn("typing status error", "error", strings.ReplaceAll(err.Error(), b.token, "<token>"))
+				}
+			}
 			select {
 			case <-ctx.Done():
 				return
