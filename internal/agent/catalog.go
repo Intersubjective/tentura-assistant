@@ -22,10 +22,83 @@ func WithCatalog(ctx context.Context, list catalog.List) context.Context {
 type selection struct {
 	list          catalog.List
 	names, loaded []string
+	recovered     bool
 }
 
 const selectPrompt = `
-Use load_tools to select up to eight relevant Tentura tools by short name from its enum, then call the loaded functions (tentura_ prefix) to get real data. Call exactly ONE function per step. Select all reads you need in one batch, even for multiple questions. You may load a different batch as needed. Never guess results or IDs. Use requests_list for listing requests, request_search for searching one's own, when request_search finds nothing for a title, check requests_list before saying it does not exist, then open the match with request_get, people_list for contacts, field_search for discovery. Do not send cursors. If discussion tools are missing, advise /disconnect (clears chat and saved facts), then /connect with discussion permissions. For explicit user requests to make changes, use load_tools then call one corresponding function to PROPOSE the change. Every write tool just presents a preview, only the user's button can authorize it. Resolve names/titles to IDs via reads THIS TURN first. For a new Request use draft_request; for a profile name use profile_update; for personal tags person_tag_create. Never propose destructive or irreversible actions (including delete, block, remove, withdraw, cancel, close, leave, revoke, ban or bulk replacement), even indirectly. Tell the user to do those in the Tentura app. Never substitute another action.`
+Answer briefly, without internal IDs, numeric codes, or unsolicited actions. Use fresh Tentura data for every factual follow-up, not a reconstruction from history. Call ONE function per step. Call already loaded functions directly. For missing functions use load_tools with up to eight short names together (replaces previous batch). Never guess IDs or results. Don't send cursors or repeat an identical read.
+Find a Request by title via request_search (no author filter unless asked); also try requests_list or field_search for shared requests. Open with request_get. Resolve ambiguous matches before acting. Reuse an unambiguous request ID from context for reads. For contacts use people_list with the nominative name then person_get for a card. Resolve userId to names, not guesses.
+Always read request_plan for a saved plan, discussion_read for recent chat (separate system events), request_participants for current helpers, request_offers for offers and my_help_offer for my own offer. In offer records admissionAction=1 with stakeState=2 indicates accepted; null with stakeState=1 indicates pending. status=0 alone cannot distinguish them. Never infer the contents of an offer from those fields.
+For explicit changes only, resolve targets via reads THIS TURN and call the matching write function to PROPOSE; the app handles execution and approval. For a new Request use draft_request; for a profile name use profile_update; for personal tags person_tag_create. Never propose destructive or irreversible actions (including delete, block, remove, withdraw, cancel, close, leave, revoke, ban or bulk replacement), even indirectly. Tell the user to do those in the Tentura app. Never substitute or suggest a broader action (one item never means a whole Request or all); if exact scope unavailable explain the limitation, if ambiguous ask.`
+
+// DEV's schemas often have no description. Add local usage notes, not
+// replacement schemas: authorization and argument validation stay server-driven.
+var usage = map[string]string{
+	"request_state":        "Current Request status and viewer relation (not offer status).",
+	"request_participants": "These are actual participants (кто помогает, участники); list them regardless of numeric status. Resolve userId with person_get.",
+	"request_offers":       "Author's help offers (предложения помощи), including admitted ones. Check admissionAction and stakeState, not status alone. Match userId before offer_accept.",
+	"my_help_offer":        "Current user's own offer and whether it was accepted.",
+	"request_plan":         "Actual saved plan and steps (план); always read before answering, never invent a plan.",
+	"facts_list":           "Pinned Request facts (факты), not memory.",
+	"discussion_read":      "Latest Request chat (чат, переписка): scope=discussion, newest first; omit message_id for recent messages.",
+	"person_get":           "Open a person's card by person_id, e.g. from people_list or participant userId.",
+	"offer_help":           "Offer my help on someone else's Request. Use my exact message, not my command to the bot.",
+	"offer_accept":         "Author accepts a specific person's pending offer. Verify request_offers and user_id first.",
+}
+
+// Bias the initial schema budget, never the grant. Keep load_tools as a
+// fallback for other languages and intents. No write is triggered by keywords.
+func (s *selection) focus(input string) {
+	text := strings.ToLower(input)
+	has := func(words ...string) bool {
+		for _, w := range words {
+			if strings.Contains(text, w) {
+				return true
+			}
+		}
+		return false
+	}
+	var names []string
+	add := func(keys ...string) {
+		for _, key := range keys {
+			name := "tentura_" + key
+			if len(names) < 8 && s.list[name].Available() && !contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	if has("запрос", "заявк", "найди", "откро", "request") {
+		add("request_search", "request_get")
+	}
+	if has("план", "шаг", "этап", "plan") {
+		add("request_plan")
+	}
+	if has("факт", "fact") {
+		add("facts_list")
+	}
+	if has("чат", "писал", "сообщени", "обсужден", "переписк", "chat") {
+		add("discussion_read")
+	}
+	if has("карточк", "профил", "контакт", "profile") {
+		add("people_list", "person_get")
+	}
+	if has("статус", "состоян", "принят", "принял", "одобрил", "status") {
+		add("request_state", "my_help_offer")
+	}
+	if has("участ", "помога", "помощник", "команд", "participant") {
+		add("request_participants", "person_get", "people_list")
+	}
+	if has("предлож", "отклик", "кто что", "принял", "принят", "помощ", "помоч", "прими", "принять", "одобр", "offer", "help") {
+		add("request_search", "request_offers", "person_get", "request_participants", "people_list", "offer_accept", "offer_help")
+	}
+	if len(names) > 0 {
+		add("request_search", "requests_list")
+		for _, name := range s.loaded {
+			add(strings.TrimPrefix(name, "tentura_"))
+		}
+		s.loaded = names
+	}
+}
 
 func (a *Agent) withCatalog(list catalog.List) *Agent {
 	scoped := *a
@@ -59,7 +132,7 @@ func (s *selection) params(tools []openai.ChatCompletionToolUnionParam) []openai
 	}
 	for _, name := range s.loaded {
 		t := s.list[name]
-		desc := strings.TrimSpace(t.Title + " " + t.Description)
+		desc := strings.TrimSpace(t.Title + " " + t.Description + " " + usage[strings.TrimPrefix(name, "tentura_")])
 		if t.Write() {
 			desc = "Propose for user confirmation only: " + desc
 		}
@@ -67,6 +140,28 @@ func (s *selection) params(tools []openai.ChatCompletionToolUnionParam) []openai
 	}
 	return tools
 }
+
+// A model may name a catalogued read before loading it, especially after
+// load_tools replaced the current schemas. Supply the schema once, discard
+// the invalid arguments, and require a new, fully gated call. Never retry writes.
+func (s *selection) recoverRead(name string) (decision, bool) {
+	if s == nil || s.recovered {
+		return decision{}, false
+	}
+	full := "tentura_" + strings.TrimPrefix(name, "tentura_")
+	if !s.list[full].Read() || (name == full && contains(s.loaded, full)) {
+		return decision{}, false
+	}
+	s.recovered = true
+	names := []string{full}
+	for _, n := range s.loaded {
+		if n != full && len(names) < 8 {
+			names = append(names, n)
+		}
+	}
+	return decision{selected: names}, true
+}
+
 func (s *selection) gate(name string, v map[string]any) (decision, error) {
 	if name == "load_tools" {
 		names, ok := v["names"].([]any)
@@ -115,7 +210,7 @@ func (s *selection) gate(name string, v map[string]any) (decision, error) {
 	if !t.Valid(v) {
 		return decision{}, errTool
 	}
-	return decision{readName: t.Name, args: v, pageable: t.Has("cursor"), collect: t.Has("cursor")}, nil
+	return decision{readName: t.Name, args: v, pageable: t.Has("cursor"), collect: t.Has("cursor") && name != "tentura_discussion_read"}, nil
 }
 func contains(names []string, name string) bool {
 	for _, n := range names {
@@ -127,7 +222,7 @@ func contains(names []string, name string) bool {
 }
 func (s *selection) load(names []string) []byte {
 	s.loaded = names
-	b, _ := json.Marshal(map[string]any{"loaded": names})
+	b, _ := json.Marshal(map[string]any{"loaded": names, "instruction": "Schemas only; no data read. Call the relevant tentura_ function using its schema."})
 	return b
 }
 

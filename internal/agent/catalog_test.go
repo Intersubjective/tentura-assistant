@@ -62,3 +62,32 @@ func TestSelectOnlyGrantedReads(t *testing.T) {
 		}
 	}
 }
+
+func TestFocusAndRecoverReadSchema(t *testing.T) {
+	l := catalog.List{}
+	for _, n := range []string{"request_search", "request_participants", "request_offers", "person_get", "request_plan", "discussion_read", "request_state", "facts_list"} {
+		tool := &catalog.Tool{Name: "tentura_" + n}
+		tool.Annotations.ReadOnly = true
+		l[tool.Name] = tool
+	}
+	for q, name := range map[string]string{"Кто помогает?": "request_participants", "Прими отклик": "request_offers", "Покажи карточку Марии": "person_get", "Что за план?": "request_plan", "Что писали в чате?": "discussion_read", "Открой её статус": "request_state", "Какие факты?": "facts_list"} {
+		s := selection{list: l}
+		s.focus(q)
+		if !contains(s.loaded, "tentura_"+name) || len(s.loaded) > 8 {
+			t.Fatal(q, s.loaded)
+		}
+	}
+	s := selection{list: l, loaded: []string{"tentura_request_participants"}}
+	for _, name := range []string{"offer_accept", "unknown", "tentura_request_participants"} {
+		if _, ok := s.recoverRead(name); ok {
+			t.Fatal(name)
+		}
+	}
+	d, ok := s.recoverRead("person_get")
+	if !ok || d.readName != "" || d.proposal != nil || !contains(d.selected, "tentura_person_get") {
+		t.Fatal(d)
+	}
+	if _, ok := s.recoverRead("person_get"); ok {
+		t.Fatal("retried twice")
+	}
+}

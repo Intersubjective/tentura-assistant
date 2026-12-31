@@ -161,12 +161,14 @@ func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, i
 	}
 	if list, ok := ctx.Value(listKey{}).(catalog.List); ok {
 		turnAgent = turnAgent.withCatalog(list)
+		turnAgent.selection.focus(input)
 		prompt += selectPrompt + turnAgent.selection.permissions()
 	}
 	lang := "English"
 	if ctx.Value(languageKey{}) == true {
 		lang = "Russian"
 	}
+	prompt += "\nAn empty, filtered or partial list (even has_more=false) NEVER proves absence. Say only what is visible in the returned data; explain limits, not that something does not exist. Never suggest a broader action than requested."
 	prompt += "\nDefault reply language: " + lang + ". If the current input is written in another language, answer in that language, including explanations of failures."
 	messages := []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(prompt), openai.UserMessage(contextEnvelope(history, memories, input))}
 	if read != nil {
@@ -240,7 +242,10 @@ func (a *Agent) completeTurn(ctx context.Context, messages []openai.ChatCompleti
 	call := message.ToolCalls[0]
 	d, err := a.gate(call.Function.Name, call.Function.Arguments)
 	if err != nil {
-		debugError("tool gate "+call.Function.Name+" args="+clip(call.Function.Arguments, 600), err)
+		if retry, ok := a.selection.recoverRead(call.Function.Name); ok {
+			return message, retry, ctx.Err()
+		}
+		debugError("tool gate "+call.Function.Name, err)
 		return message, decision{}, errTool
 	}
 	return message, d, ctx.Err()
