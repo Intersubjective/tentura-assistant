@@ -55,6 +55,7 @@ func New(db repository, bot messenger, api remote, model assistant, public, issu
 
 type state struct {
 	Token    tentura.Token
+	Draft    agent.Reference
 	Recent   []agent.Reference
 	History  []agent.Message
 	Memories []string
@@ -193,6 +194,7 @@ func (t *turn) command(text string) error {
 }
 
 func (t *turn) clear() error {
+	t.Draft = agent.Reference{}
 	t.Recent = nil
 	t.History = nil
 	t.Task = ""

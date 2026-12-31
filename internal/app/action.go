@@ -342,6 +342,11 @@ func (t *turn) offerAction(p agent.Proposal) error {
 	if !tool.Allows(p.Args) || p.Args["confirm"] != nil {
 		return t.useApp()
 	}
+	if reason, err := t.checkPost(&p); err != nil {
+		return err
+	} else if reason != "" {
+		return t.say(reason)
+	}
 	body, ok := t.describe("", p.Args)
 	if !ok || len(utf16.Encode([]rune(body))) > 3400 {
 		return t.say(t.tr("I couldn't verify every target by name or fit the full preview. Specify one person or title, or use the Tentura app. Nothing changed.", "Не удалось проверить все имена и названия или уместить весь текст. Укажите одного человека или точное название либо используйте приложение Tentura. Ничего не изменено."))
@@ -401,6 +406,9 @@ func (t *turn) executeAction(p *approval) error {
 	}
 	if r.PostID != "" {
 		t.reference("post", r.PostID, display(args["body"]), true)
+		if p.Proposal.Tool == "tentura_post_draft" {
+			t.Draft = t.Recent[len(t.Recent)-1]
+		}
 		done += ", post_id " + r.PostID
 	}
 	return t.followUp(done)
