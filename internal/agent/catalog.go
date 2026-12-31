@@ -100,7 +100,7 @@ func (s *selection) gate(name string, v map[string]any) (decision, error) {
 		return decision{}, errTool
 	}
 	if _, ok := v["limit"]; !ok && t.Has("limit") {
-		v["limit"] = readPageLimit
+		v["limit"] = listPageLimit
 	}
 	if name == "tentura_inbox" && v["request_id"] == nil && v["status"] == nil {
 		v["status"] = "needsMe"
@@ -108,7 +108,7 @@ func (s *selection) gate(name string, v map[string]any) (decision, error) {
 	if !t.Valid(v) {
 		return decision{}, errTool
 	}
-	return decision{readName: t.Name, args: v, pageable: t.Has("cursor")}, nil
+	return decision{readName: t.Name, args: v, pageable: t.Has("cursor"), collect: t.Has("cursor")}, nil
 }
 func contains(names []string, name string) bool {
 	for _, n := range names {

@@ -93,11 +93,11 @@ func TestReadAllowlistAndToolLoop(t *testing.T) {
 		name, args string
 		want       map[string]any
 	}{
-		{"tentura_field_search", `{"query":"garden"}`, map[string]any{"query": "garden", "limit": 5}},
+		{"tentura_field_search", `{"query":"garden"}`, map[string]any{"query": "garden", "limit": 25}},
 		{"tentura_people_context", `{"person_ids":["p1","p2"]}`, map[string]any{"person_ids": []any{"p1", "p2"}}},
 		{"tentura_person_get", `{"person_id":"p1"}`, map[string]any{"person_id": "p1"}},
-		{"tentura_request_search", `{"query":"garden"}`, map[string]any{"query": "garden", "limit": 5}},
-		{"tentura_inbox", `{}`, map[string]any{"status": "needsMe", "limit": 5}},
+		{"tentura_request_search", `{"query":"garden"}`, map[string]any{"query": "garden", "limit": 25}},
+		{"tentura_inbox", `{}`, map[string]any{"status": "needsMe", "limit": 25}},
 		{"tentura_request_get", `{"request_id":"r1"}`, map[string]any{"request_id": "r1"}},
 	}
 	for _, tc := range cases {

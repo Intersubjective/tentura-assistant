@@ -60,7 +60,7 @@ func TestWithinTurnPagination(t *testing.T) {
 			})
 			reply, err := a.Ask(context.Background(), nil, nil, "find garden", func(_ context.Context, gotName string, got map[string]any) (json.RawMessage, error) {
 				reads++
-				want := map[string]any{"limit": 5}
+				want := map[string]any{"limit": 25}
 				if name == "tentura_inbox" {
 					want["status"] = "needsMe"
 				} else {
@@ -297,7 +297,7 @@ func TestNextPageUsesExistingBudget(t *testing.T) {
 	})
 	_, err := a.Ask(context.Background(), nil, nil, "find", func(_ context.Context, name string, args map[string]any) (json.RawMessage, error) {
 		reads++
-		if name != "tentura_request_search" || args["query"] != "garden" || args["limit"] != 5 {
+		if name != "tentura_request_search" || args["query"] != "garden" || args["limit"] != 25 {
 			t.Errorf("read %d: %s %v", reads, name, args)
 		}
 		if reads > 1 && args["cursor"] != fmt.Sprint(reads) {

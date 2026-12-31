@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"maps"
 	"strings"
@@ -9,7 +10,10 @@ import (
 )
 
 const (
-	readPageLimit  = 5
+	readPageLimit = 5
+	// Catalogue lists are collected here, without spending model steps.
+	listPageLimit  = 25
+	maxListPages   = 10
 	maxCursorBytes = 512 // Server _cursorId bound; opaque server cursors are ASCII.
 )
 
@@ -76,4 +80,60 @@ func stripCursors(value any) {
 			stripCursors(item)
 		}
 	}
+}
+
+// collectPages follows the server cursor of a list read and appends the items of
+// later pages, while the merged result still fits one tool result. A cursor that
+// remains tells readEnvelope to report has_more. Any surprise keeps what is
+// already collected.
+func collectPages(ctx context.Context, d decision, first json.RawMessage, read readFunc) json.RawMessage {
+	merged, ok := decodeObject(first)
+	if !ok {
+		return first
+	}
+	result := first
+	for page := 1; page < maxListPages; page++ {
+		cursor, _ := merged["nextCursor"].(string)
+		if strings.TrimSpace(cursor) == "" || len(cursor) > maxCursorBytes {
+			break
+		}
+		args := maps.Clone(d.args)
+		args["cursor"] = cursor
+		raw, err := read(ctx, d.readName, args)
+		if err != nil {
+			break
+		}
+		next, ok := decodeObject(raw)
+		if !ok {
+			break
+		}
+		combined := maps.Clone(merged)
+		delete(combined, "nextCursor")
+		if next["nextCursor"] != nil {
+			combined["nextCursor"] = next["nextCursor"]
+		}
+		for key, value := range next {
+			items, isList := value.([]any)
+			if old, had := combined[key].([]any); isList && had {
+				combined[key] = append(append([]any{}, old...), items...)
+			}
+		}
+		encoded, err := json.Marshal(combined)
+		// Leave room for the envelope around the merged result.
+		if err != nil || len(encoded) > maxToolBytes-1024 {
+			break
+		}
+		merged, result = combined, encoded
+	}
+	return result
+}
+
+func decodeObject(raw json.RawMessage) (map[string]any, bool) {
+	var object map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if len(raw) > maxToolBytes || decoder.Decode(&object) != nil || object == nil {
+		return nil, false
+	}
+	return object, true
 }

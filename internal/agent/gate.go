@@ -40,6 +40,8 @@ type decision struct {
 	nextPage bool
 	selected []string
 	pageable bool
+	// collect reads all pages at once (catalogue lists).
+	collect bool
 }
 
 type queryArgs struct {
@@ -198,7 +200,7 @@ func readDecision(kind action, args string) (decision, error) {
 			if kind == requestSearch {
 				dest = "tentura_request_search"
 			}
-			return decision{readName: dest, args: map[string]any{"query": v.Query, "limit": readPageLimit}}
+			return decision{readName: dest, args: map[string]any{"query": v.Query, "limit": listPageLimit}}
 		})
 	case peopleContext:
 		return decodeDecision(args, func(v peopleArgs) decision {
@@ -214,7 +216,7 @@ func readDecision(kind action, args string) (decision, error) {
 		})
 	case inbox:
 		// The server requires request_id OR status; the model cannot choose a view.
-		return decision{readName: "tentura_inbox", args: map[string]any{"status": "needsMe", "limit": readPageLimit}}, nil
+		return decision{readName: "tentura_inbox", args: map[string]any{"status": "needsMe", "limit": listPageLimit}}, nil
 	default:
 		return decision{}, errTool
 	}
