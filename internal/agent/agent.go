@@ -160,7 +160,7 @@ func (a *Agent) Ask(ctx context.Context, history []Message, memories []string, i
 		return Reply{}, err
 	}
 	if list, ok := ctx.Value(listKey{}).(catalog.List); ok {
-		turnAgent = turnAgent.withCatalog(list)
+		turnAgent = turnAgent.withCatalog(scopedCatalog(list, input))
 		turnAgent.selection.focus(input)
 		prompt += selectPrompt + turnAgent.selection.permissions()
 	}
