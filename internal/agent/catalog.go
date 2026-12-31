@@ -30,7 +30,7 @@ const selectPrompt = `
 Answer briefly, without internal IDs, numeric codes, or unsolicited actions. Use fresh Tentura data for every factual follow-up, not a reconstruction from history. Call ONE function per step. Call already loaded functions directly. For missing functions use load_tools with up to eight short names together (replaces previous batch). Never guess IDs or results. Don't send cursors or repeat an identical read.
 Find a Request by title via request_search (no author filter unless asked); also try requests_list or field_search for shared requests. Open with request_get. Resolve ambiguous matches before acting. Reuse an unambiguous request ID from context for reads. For contacts use people_list with the nominative name then person_get for a card. Resolve userId to names, not guesses.
 Always read request_plan for a saved plan, discussion_read for recent chat (quote only nonempty body.text with its own authorTitle; event payloads, offerNote and joinedUserId are NOT messages), request_participants for current helpers, request_offers for offers and my_help_offer for my own offer. In offer records admissionAction=1 with stakeState=2 indicates accepted; null with stakeState=1 indicates pending. status=0 alone cannot distinguish them. Never infer the contents of an offer from those fields.
-For explicit changes only, resolve targets via reads THIS TURN and call the matching write function to PROPOSE; the app handles execution and approval. A Post (пост) and a Request (запрос) are different things. For a new Post use post_draft, or post_publish when recipients are named, and never draft_request. For a new Request use draft_request; for a profile name use profile_update; for personal tags person_tag_create. Never propose destructive or irreversible actions (including delete, block, remove, withdraw, cancel, close, leave, revoke, ban or bulk replacement), even indirectly. Tell the user to do those in the Tentura app. Never substitute or suggest a broader action (one item never means a whole Request or all); if exact scope unavailable explain the limitation, if ambiguous ask.`
+For explicit changes only, resolve targets via reads THIS TURN and call the matching write function to PROPOSE; the app handles execution and approval. A Post (пост) and a Request (запрос) are different things. For a new Post always save post_draft(body) ONCE first, never draft_request. A saved draft already has post_id. Read post_list (status 0 active, 3 draft), then post_get for rootExcerpt. For a draft only, propose post_publish(post_id, original body, recipient_ids). To forward an already active Post use request_share(request_id=post_id, recipients), NOT post_publish, never make a copy. For either, read post_get then post_recipients first; for всей сети use ALL eligible IDs across pages, for names only matching people. If incomplete, ambiguous or unavailable, explain rather than substituting. Never set preapprove. For a new Request use draft_request; for a profile name use profile_update; for personal tags person_tag_create. Never propose destructive or irreversible actions (including delete, block, remove, withdraw, cancel, close, leave, revoke, ban or bulk replacement), even indirectly. Tell the user to do those in the Tentura app. Never substitute or suggest a broader action (one item never means a whole Request or all); if exact scope unavailable explain the limitation, if ambiguous ask.`
 
 // postWord matches «пост» in its cases and "post", not «поставь» or «после».
 var postWord = regexp.MustCompile(`(^|[^\p{L}])(пост(а|у|ом|е|ы|ов|ам|ами|ах)?|posts?)([^\p{L}]|$)`)
@@ -52,7 +52,7 @@ var usage = map[string]string{
 
 // Bias the initial schema budget, never the grant. Keep load_tools as a
 // fallback for other languages and intents. No write is triggered by keywords.
-func (s *selection) focus(input string) {
+func (s *selection) focus(input string, refs ...Reference) {
 	text := strings.ToLower(input)
 	has := func(words ...string) bool {
 		for _, w := range words {
@@ -71,11 +71,28 @@ func (s *selection) focus(input string) {
 			}
 		}
 	}
-	if has("запрос", "заявк", "найди", "откро", "request") {
-		add("request_search", "request_get")
+	kind := ""
+	for _, r := range refs {
+		if r.Last {
+			kind = r.Kind
+		}
 	}
 	if postWord.MatchString(text) {
-		add("post_draft", "post_publish", "post_list", "post_get")
+		kind = "post"
+	} else if has("запрос", "заявк", "request") {
+		kind = "request"
+	}
+	switch kind {
+	case "post":
+		add("post_get", "post_list", "post_recipients", "post_publish", "request_share", "post_draft", "people_list", "discussion_post")
+	case "person":
+		add("person_get", "people_list", "person_statements")
+	case "request":
+		add("request_search", "request_get")
+	default:
+		if has("найди", "откро") {
+			add("request_search", "request_get")
+		}
 	}
 	if has("план", "шаг", "этап", "plan") {
 		add("request_plan")

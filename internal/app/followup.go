@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,13 +44,13 @@ func withoutNotes(history []agent.Message) []agent.Message {
 	return clean
 }
 
-// askModel is Ask that never returns a copied note: it asks once more without them.
+// askModel is Ask that never returns a copied note: omit internal notes even on the first attempt.
 func (t *turn) askModel(ctx context.Context, input string) (agent.Reply, error) {
-	reply, err := t.model.Ask(ctx, t.History, t.Memories, input, t.modelRead)
-	if err != nil || reply.Proposal != nil || !copiedNote(reply.Text) {
-		return reply, err
+	ctx = agent.WithRecent(ctx, slices.Clone(t.Recent))
+	reply, err := t.model.Ask(ctx, withoutNotes(t.History), t.Memories, input, t.modelRead)
+	if err == nil {
+		t.focusReply(reply.Text, reply.Proposal)
 	}
-	reply, err = t.model.Ask(ctx, withoutNotes(t.History), t.Memories, input, t.modelRead)
 	if err == nil && reply.Proposal == nil && copiedNote(reply.Text) {
 		reply.Text = t.language.tr("I could not prepare that action. Please repeat the request.", "Не получилось подготовить действие. Повторите, пожалуйста, просьбу.")
 	}

@@ -160,6 +160,7 @@ func (t *turn) accept(p *approval) error {
 
 type writeResult struct {
 	ID        string `json:"request_id"`
+	PostID    string `json:"post_id"`
 	Code      string `json:"code"`
 	Operation string `json:"operation_id"`
 	Summary   string `json:"summary"`
@@ -189,6 +190,7 @@ func (t *turn) draft(p *approval) error {
 		return t.say(t.tr("Tentura did not accept the draft. Check your permissions and text.", "Tentura не приняла черновик. Проверьте права и текст."))
 	}
 	p.RequestID = r.ID
+	t.reference("request", r.ID, p.Proposal.Title, true)
 	return t.prompt(*p)
 }
 

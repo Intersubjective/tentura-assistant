@@ -51,6 +51,9 @@ func (n names) index(value any) {
 			}
 			prefix := strings.TrimSuffix(strings.TrimSuffix(key, "id"), "Id")
 			fields := []string{prefix + "title", prefix + "display_name", prefix + "name", prefix + "Name", prefix + "Title"}
+			if key == "post_id" {
+				fields = append(fields, "rootExcerpt")
+			}
 			if key == "id" || v["id"] == id || (v["id"] == nil && onlyID(v, key)) {
 				fields = append(fields, "title", "displayName", "display_name", "name", "contact_name", "label", "summary", "body", "text")
 			}
@@ -395,6 +398,10 @@ func (t *turn) executeAction(p *approval) error {
 	done := p.Proposal.Tool + ": " + p.Proposal.Title + " " + p.Proposal.Description
 	if r.ID != "" {
 		done += ", request_id " + r.ID
+	}
+	if r.PostID != "" {
+		t.reference("post", r.PostID, display(args["body"]), true)
+		done += ", post_id " + r.PostID
 	}
 	return t.followUp(done)
 }

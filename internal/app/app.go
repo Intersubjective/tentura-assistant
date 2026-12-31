@@ -55,6 +55,7 @@ func New(db repository, bot messenger, api remote, model assistant, public, issu
 
 type state struct {
 	Token    tentura.Token
+	Recent   []agent.Reference
 	History  []agent.Message
 	Memories []string
 	// Task is the request behind the pending change; Steps counts continuations.
@@ -192,6 +193,7 @@ func (t *turn) command(text string) error {
 }
 
 func (t *turn) clear() error {
+	t.Recent = nil
 	t.History = nil
 	t.Task = ""
 	t.Photos = nil
@@ -330,6 +332,7 @@ func (t *turn) modelRead(ctx context.Context, name string, args map[string]any) 
 				t.names = names{}
 			}
 			t.names.index(data)
+			t.indexResults(name, data)
 		}
 		t.cards.collect(name, b)
 	}
