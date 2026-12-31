@@ -91,3 +91,26 @@ func TestFocusAndRecoverReadSchema(t *testing.T) {
 		t.Fatal("retried twice")
 	}
 }
+
+func TestLoadedReadHonoursSmallerServerPage(t *testing.T) {
+	var tools []*catalog.Tool
+	if err := json.Unmarshal([]byte(`[{"name":"tentura_field_search","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","properties":{"limit":{"type":"integer","maximum":20},"cursor":{"type":"string"}},"additionalProperties":false}}]`), &tools); err != nil {
+		t.Fatal(err)
+	}
+	list, err := catalog.New(tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := selection{list: list, loaded: []string{"tentura_field_search"}}
+	for _, name := range []string{"tentura_field_search", "tentura_tentura_field_search"} {
+		d, err := s.gate(name, map[string]any{})
+		if err != nil || d.readName != "tentura_field_search" || d.args["limit"] != 20 || !d.collect {
+			t.Fatal(d, err)
+		}
+		for _, args := range []map[string]any{{"limit": 21}, {"cursor": "made-up"}} {
+			if _, err := s.gate(name, args); err == nil {
+				t.Fatal(args)
+			}
+		}
+	}
+}

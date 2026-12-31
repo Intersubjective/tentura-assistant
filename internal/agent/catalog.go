@@ -212,6 +212,11 @@ func (s *selection) gate(name string, v map[string]any) (decision, error) {
 		}
 		return decision{selected: selected}, nil
 	}
+	// Some providers repeat the namespace. Only repair read calls, still
+	// requiring a loaded tool and an exact schema match.
+	if strings.HasPrefix(name, "tentura_tentura_") && s.list[strings.TrimPrefix(name, "tentura_")].Read() {
+		name = strings.TrimPrefix(name, "tentura_")
+	}
 	t := s.list[name]
 	if !contains(s.loaded, name) || !t.Available() {
 		return decision{}, errTool
@@ -226,7 +231,13 @@ func (s *selection) gate(name string, v map[string]any) (decision, error) {
 		return decision{}, errTool
 	}
 	if _, ok := v["limit"]; !ok && t.Has("limit") {
-		v["limit"] = listPageLimit
+		limit := listPageLimit
+		props, _ := t.Input["properties"].(map[string]any)
+		schema, _ := props["limit"].(map[string]any)
+		if max, ok := schema["maximum"].(float64); ok && max > 0 && max < float64(limit) {
+			limit = int(max)
+		}
+		v["limit"] = limit
 	}
 	if name == "tentura_inbox" && v["request_id"] == nil && v["status"] == nil {
 		v["status"] = "needsMe"

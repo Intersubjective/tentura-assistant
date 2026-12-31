@@ -78,7 +78,9 @@ func (t *turn) indexResults(name string, data any) {
 		add("person", obj, true)
 	case "tentura_request_search", "tentura_requests_list":
 		rows("request", "items")
-	case "tentura_people_list", "tentura_post_recipients":
+	case "tentura_people_list":
+		rows("person", "people")
+	case "tentura_post_recipients":
 		rows("person", "items")
 	case "tentura_field_search":
 		rows("person", "people")
