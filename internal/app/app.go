@@ -80,6 +80,12 @@ func (a *App) Handle(parent context.Context, e telegram.Event) {
 	if err == nil && !claimed {
 		return
 	}
+	// Optional: fakes and the tester harness need no typing status.
+	if t, ok := a.bot.(interface {
+		Typing(context.Context, int64) func()
+	}); ok && err == nil {
+		defer t.Typing(ctx, e.User)()
+	}
 	if err == nil {
 		err = a.db.WithLock(ctx, e.User, func() error {
 			return a.process(ctx, e)
