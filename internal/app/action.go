@@ -306,15 +306,22 @@ func (t *turn) describe(key string, value any) (string, bool) {
 			ss = append(ss, s)
 		}
 		return "[" + strings.Join(ss, "; ") + "]", true
+	case nil:
+		return t.tr("not set", "не задано"), true
 	case bool:
 		if v {
 			return t.tr("yes", "да"), true
 		}
 		return t.tr("no", "нет"), true
 	case string:
-		if key == "id" || key == "ids" || strings.HasSuffix(key, "Id") || strings.HasSuffix(key, "Ids") || strings.HasSuffix(key, "_ids") || (strings.HasSuffix(key, "_id") && !strings.HasPrefix(key, "hero_")) || strings.HasSuffix(key, "_token") || strings.HasSuffix(key, "_digest") || key == "cursor" || strings.HasSuffix(key, "_key") || key == "key" {
+		if key == "recipients" || key == "id" || key == "ids" || strings.HasSuffix(key, "Id") || strings.HasSuffix(key, "Ids") || strings.HasSuffix(key, "_ids") || (strings.HasSuffix(key, "_id") && !strings.HasPrefix(key, "hero_")) || strings.HasSuffix(key, "_token") || strings.HasSuffix(key, "_digest") || key == "cursor" || strings.HasSuffix(key, "_key") || key == "key" {
 			if v = t.names[v]; v == "" {
 				return "", false
+			}
+		}
+		if t.language {
+			if label := optionRU[key][v]; label != "" {
+				return label, true
 			}
 		}
 		return fmt.Sprintf("%q", v), true

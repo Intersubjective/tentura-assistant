@@ -82,3 +82,14 @@ func TestNoStagingForDestructiveAppend(t *testing.T) {
 		t.Fatal("would upload before destructive append")
 	}
 }
+
+func TestShareRecipientsAndOptions(t *testing.T) {
+	tr := turn{language: locale("ru"), names: names{"opaque": "Анна"}}
+	if _, ok := tr.describe("recipients", []any{"opaque", "unknown"}); ok {
+		t.Fatal("unverified recipient")
+	}
+	preview, ok := tr.describe("", map[string]any{"recipients": []any{"opaque"}, "action": "poll_vote", "title": "poll_vote"})
+	if !ok || !strings.Contains(preview, "Анна") || strings.Contains(preview, "opaque") || !strings.Contains(preview, "проголосовать") || strings.Count(preview, "poll_vote") != 1 {
+		t.Fatal(preview)
+	}
+}
