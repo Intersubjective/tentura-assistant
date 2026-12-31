@@ -21,6 +21,41 @@ The user's original request was: %q
 If that request still needs another change, propose exactly the next one now, reading whatever IDs you need first. Never repeat a step that already succeeded. If nothing remains, answer exactly DONE.`
 )
 
+// The history notes below look like replies, and a model can copy one instead
+// of calling the tool: the user then reads the note and gets no button.
+const (
+	proposedNote = "[Proposed, waiting for the user's approval: "
+	doneNote     = "[Done: "
+)
+
+func copiedNote(text string) bool {
+	text = strings.TrimSpace(text)
+	return strings.HasPrefix(text, proposedNote) || strings.HasPrefix(text, doneNote)
+}
+
+func withoutNotes(history []agent.Message) []agent.Message {
+	var clean []agent.Message
+	for _, m := range history {
+		if m.Role != "assistant" || !copiedNote(m.Content) {
+			clean = append(clean, m)
+		}
+	}
+	return clean
+}
+
+// askModel is Ask that never returns a copied note: it asks once more without them.
+func (t *turn) askModel(ctx context.Context, input string) (agent.Reply, error) {
+	reply, err := t.model.Ask(ctx, t.History, t.Memories, input, t.modelRead)
+	if err != nil || reply.Proposal != nil || !copiedNote(reply.Text) {
+		return reply, err
+	}
+	reply, err = t.model.Ask(ctx, withoutNotes(t.History), t.Memories, input, t.modelRead)
+	if err == nil && reply.Proposal == nil && copiedNote(reply.Text) {
+		reply.Text = t.language.tr("I could not prepare that action. Please repeat the request.", "Не получилось подготовить действие. Повторите, пожалуйста, просьбу.")
+	}
+	return reply, err
+}
+
 func (t *turn) remember(user, assistant string) {
 	t.History = append(t.History, agent.Message{Role: "user", Content: user}, agent.Message{Role: "assistant", Content: assistant})
 	if n := len(t.History); n > 16 {
@@ -36,13 +71,13 @@ func (t *turn) startTask(text string, p agent.Proposal) {
 	}
 	t.Task, t.Steps = text, 0
 	what := strings.TrimSpace(p.Kind + " " + p.Title + " " + p.Content)
-	t.remember(text, "[Proposed, waiting for the user's approval: "+what+"]")
+	t.remember(text, proposedNote+what+"]")
 }
 
 // followUp runs after an approved change succeeded. Its failures are silent:
 // the change is done and was already reported.
 func (t *turn) followUp(done string) error {
-	t.remember("[approved]", "[Done: "+done+"]")
+	t.remember("[approved]", doneNote+done+"]")
 	if t.Task == "" || t.Steps >= maxFollowUps {
 		t.Task = ""
 		return t.save()
@@ -62,7 +97,7 @@ func (t *turn) followUp(done string) error {
 	// The change is done: do not keep the user waiting on a slow model.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	reply, err := t.model.Ask(ctx, t.History, t.Memories, fmt.Sprintf(followUpInput, done, t.Task), t.modelRead)
+	reply, err := t.askModel(ctx, fmt.Sprintf(followUpInput, done, t.Task))
 	if err != nil {
 		return nil
 	}

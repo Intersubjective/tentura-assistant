@@ -293,7 +293,7 @@ func (t *turn) respond(text string) error {
 	} else {
 		t.Photos = nil
 	}
-	reply, err := t.model.Ask(ctx, t.History, t.Memories, text, t.modelRead)
+	reply, err := t.askModel(ctx, text)
 	if err != nil {
 		return err
 	}
