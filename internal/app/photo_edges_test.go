@@ -159,7 +159,7 @@ func TestPhotoPreviewDescribesCoverAndCurrentUploadCount(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("cover%d-confirm%t", tc.cover, tc.confirm != ""), func(t *testing.T) {
 			p := &approval{RequestID: "B123", Proposal: agent.Proposal{Title: "My title", Cover: tc.cover}, Files: []string{"picA", "picB"}, Staged: []string{"new1"}, Confirmation: tc.confirm, Warning: "Review this warning."}
-			title, label, body := p.photoPrompt()
+			title, label, body := p.photoPrompt(false)
 			if label != tc.label || !strings.Contains(body, tc.coverText) || !strings.Contains(body, fmt.Sprintf("Add %d photo(s)", tc.count)) || !strings.Contains(body, `"My title" (B123)`) {
 				t.Fatalf("preview = %q / %q / %q", title, label, body)
 			}

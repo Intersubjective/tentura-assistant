@@ -33,16 +33,16 @@ func (t *turn) offer(p agent.Proposal) error {
 		return t.offerPhotos(p)
 	case "remember":
 		if len(t.Memories) >= 16 {
-			return t.say("Memory full. Use /memory and /forget N to make room.")
+			return t.say(t.tr("Memory full. Use /memory and /forget N to make room.", "Память заполнена. Освободите место с помощью /memory и /forget N."))
 		}
 		if strings.TrimSpace(p.Content) == "" || len(p.Content) > 1024 {
-			return t.say("Please provide a shorter fact to remember.")
+			return t.say(t.tr("Please provide a shorter fact to remember.", "Сократите текст, который нужно запомнить."))
 		}
 	case "draft_request":
 		p.Title = strings.TrimSpace(p.Title)
 		p.Description = strings.TrimSpace(p.Description)
 		if !validDraft(p) {
-			return t.say("Use a title of 3–60 characters and a description up to 2048 characters.")
+			return t.say(t.tr("Use a title of 3–60 characters and a description up to 2048 characters.", "Заголовок должен содержать 3–60 символов, описание — до 2048."))
 		}
 	default:
 		return errors.New("unknown proposal")
@@ -57,25 +57,25 @@ func (t *turn) prompt(p approval) error {
 	if err := t.save(); err != nil {
 		return err
 	}
-	title, label, body := p.preview()
-	return t.say(title+"\n\n"+body, telegram.Button{Label: label, Data: "yes:" + p.Nonce}, telegram.Button{Label: "Cancel", Data: "no:" + p.Nonce})
+	title, label, body := p.preview(t.language)
+	return t.say(title+"\n\n"+body, telegram.Button{Label: label, Data: "yes:" + p.Nonce}, telegram.Button{Label: t.tr("Cancel", "Отмена"), Data: "no:" + p.Nonce})
 }
 
-func (p *approval) preview() (string, string, string) {
+func (p *approval) preview(l language) (string, string, string) {
 	if p.Proposal.Kind == "append_photos" {
-		return p.photoPrompt()
+		return p.photoPrompt(l)
 	}
 	if p.Proposal.Kind == "remember" {
-		return "Remember this fact?", "Remember", p.Proposal.Content
+		return l.tr("Remember this fact?", "Запомнить этот факт?"), l.tr("Remember", "Запомнить"), p.Proposal.Content
 	}
 	body := p.Proposal.Title + "\n\n" + p.Proposal.Description
 	if p.Confirmation != "" {
-		return "Confirm publication of draft " + p.RequestID + "?\nTentura says: " + p.Warning, "Confirm publication", body
+		return l.tr("Confirm publication of draft "+p.RequestID+"?\nTentura says: "+p.Warning, "Подтвердить публикацию? Проверьте текст: он может содержать контактные данные."), l.tr("Confirm publication", "Подтвердить публикацию"), body
 	}
 	if p.RequestID != "" {
-		return "Publish the current version of draft " + p.RequestID + " in Tentura? Concurrent edits may be included. If you have edited it elsewhere, cancel and review in Tentura.", "Publish current draft", body
+		return l.tr("Publish the current version of draft "+p.RequestID+" in Tentura? Concurrent edits may be included. If you have edited it elsewhere, cancel and review in Tentura.", "Опубликовать текущую версию черновика? Если вы редактировали его в другом месте, отмените действие и проверьте текст в Tentura."), l.tr("Publish current draft", "Опубликовать"), body
 	}
-	return "Save this private Request draft?", "Save draft", body
+	return l.tr("Save this private Request draft?", "Сохранить личный черновик запроса?"), l.tr("Save draft", "Сохранить черновик"), body
 }
 
 func (p *approval) accepts(choice, key string) bool {
@@ -86,7 +86,7 @@ func (t *turn) decide(data string) error {
 	p := t.Pending
 	choice, key, _ := strings.Cut(data, ":")
 	if t.Token.Access == "" || !p.accepts(choice, key) {
-		return t.say("This button is no longer active.")
+		return t.say(t.tr("This button is no longer active.", "Эта кнопка больше не действует."))
 	}
 	t.Pending = nil
 	if choice == "no" {
@@ -94,9 +94,9 @@ func (t *turn) decide(data string) error {
 			return err
 		}
 		if p.Proposal.Kind == "append_photos" {
-			return t.say("Cancelled. No photos attached. Any privately staged uploads remain in Tentura.")
+			return t.say(t.tr("Cancelled. No photos attached. Any privately staged uploads remain in Tentura.", "Отменено. Фото не прикреплены. Уже загруженные файлы останутся в личном хранилище Tentura."))
 		}
-		return t.say("Cancelled. Any saved draft remains private.")
+		return t.say(t.tr("Cancelled. Any saved draft remains private.", "Отменено. Сохранённый черновик останется личным."))
 	}
 	return t.accept(p)
 }
@@ -113,7 +113,7 @@ func (t *turn) accept(p *approval) error {
 		if err := t.save(); err != nil {
 			return err
 		}
-		return t.say("Remembered. Use /memory to review.")
+		return t.say(t.tr("Remembered. Use /memory to review.", "Запомнил. Проверить: /memory."))
 	case "draft_request":
 		// Consume the button before the network call. Ambiguous failures require
 		// inspection in Tentura. Never replay a possibly committed external write.
@@ -151,7 +151,7 @@ func (t *turn) draft(p *approval) error {
 		return err
 	}
 	if r.Code != "" || r.ID == "" {
-		return t.say("Tentura did not accept the draft. Check your permissions and text.")
+		return t.say(t.tr("Tentura did not accept the draft. Check your permissions and text.", "Tentura не приняла черновик. Проверьте права и текст."))
 	}
 	p.RequestID = r.ID
 	return t.prompt(*p)
@@ -164,7 +164,7 @@ func (t *turn) publish(p *approval) error {
 		return err
 	}
 	if !p.matches(raw) {
-		return t.say("Could not verify the saved draft against the preview. Please review it in Tentura.")
+		return t.say(t.tr("Could not verify the saved draft against the preview. Please review it in Tentura.", "Не удалось сверить черновик с предпросмотром. Проверьте его в Tentura."))
 	}
 	args["operation_id"] = p.Nonce
 	if p.Confirmation != "" {
@@ -181,16 +181,16 @@ func (t *turn) publish(p *approval) error {
 func (t *turn) publicationResult(p *approval, r writeResult) error {
 	if r.Code == "confirmation_required" {
 		if p.Confirmation != "" || r.Operation == "" {
-			return t.say("Confirmation expired. Review the draft in Tentura.")
+			return t.say(t.tr("Confirmation expired. Review the draft in Tentura.", "Подтверждение устарело. Проверьте черновик в Tentura."))
 		}
 		p.Confirmation = r.Operation
 		p.Warning = r.Summary
 		return t.prompt(*p)
 	}
 	if r.Code != "" || r.ID != p.RequestID {
-		return t.say("Publication was not confirmed. Check the draft in Tentura.")
+		return t.say(t.tr("Publication was not confirmed. Check the draft in Tentura.", "Публикация не подтверждена. Проверьте черновик в Tentura."))
 	}
-	return t.say("Published in Tentura. Request ID: " + r.ID)
+	return t.say(t.tr("Published in Tentura. Request ID: ", "Запрос опубликован в Tentura: ") + r.ID)
 }
 
 type authoredText struct {

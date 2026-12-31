@@ -37,6 +37,7 @@ type Voice struct {
 // private-chat sender.
 // Telegram delivery is at least once; consumers may deduplicate using ID.
 type Event struct {
+	Language string
 	ID       int64
 	User     int64
 	Text     string
@@ -167,7 +168,7 @@ func callbackEvent(query *models.CallbackQuery) (Event, bool) {
 		!privateSender(callbackChat(query.Message), query.From.ID) {
 		return Event{}, false
 	}
-	return Event{User: query.From.ID, Callback: query.Data}, true
+	return Event{Language: query.From.LanguageCode, User: query.From.ID, Callback: query.Data}, true
 }
 
 func callbackChat(message models.MaybeInaccessibleMessage) *models.Chat {
@@ -193,15 +194,15 @@ func messageEvent(message *models.Message) (Event, bool) {
 		if fileID == "" {
 			return Event{}, false
 		}
-		return Event{User: message.From.ID, Text: message.Caption, Photos: &Album{FileIDs: []string{fileID}}}, true
+		return Event{Language: message.From.LanguageCode, User: message.From.ID, Text: message.Caption, Photos: &Album{FileIDs: []string{fileID}}}, true
 	}
 	if v := message.Voice; v != nil && v.FileID != "" {
-		return Event{User: message.From.ID, Voice: &Voice{FileID: v.FileID, Seconds: v.Duration, Bytes: v.FileSize}}, true
+		return Event{Language: message.From.LanguageCode, User: message.From.ID, Voice: &Voice{FileID: v.FileID, Seconds: v.Duration, Bytes: v.FileSize}}, true
 	}
 	if message.Text == "" || message.Document != nil {
 		return Event{}, false
 	}
-	return Event{User: message.From.ID, Text: message.Text}, true
+	return Event{Language: message.From.LanguageCode, User: message.From.ID, Text: message.Text}, true
 }
 
 func privateMessage(message *models.Message) bool {

@@ -21,6 +21,7 @@ type albumPhoto struct {
 }
 
 type pendingAlbum struct {
+	language string
 	user     int64
 	group    string
 	firstID  int64
@@ -45,7 +46,7 @@ func (a *pendingAlbum) add(photo albumPhoto) {
 }
 
 func (a *pendingAlbum) event() Event {
-	e := Event{ID: a.firstID, User: a.user, Photos: &Album{FileIDs: make([]string, 0, len(a.photos))}}
+	e := Event{Language: a.language, ID: a.firstID, User: a.user, Photos: &Album{FileIDs: make([]string, 0, len(a.photos))}}
 	for _, photo := range a.photos {
 		e.Photos.FileIDs = append(e.Photos.FileIDs, photo.fileID)
 		if e.Text == "" {
@@ -109,7 +110,7 @@ func (s *eventStream) startAlbum(e Event, group string) int {
 	if len(s.pending) == maxPendingAlbums {
 		s.flush(0)
 	}
-	s.pending = append(s.pending, &pendingAlbum{user: e.User, group: group, firstID: e.ID})
+	s.pending = append(s.pending, &pendingAlbum{language: e.Language, user: e.User, group: group, firstID: e.ID})
 	return len(s.pending) - 1
 }
 

@@ -62,6 +62,7 @@ type state struct {
 	Questions int
 }
 type turn struct {
+	language
 	*App
 	cards         cards
 	ctx           context.Context
@@ -90,9 +91,10 @@ func (a *App) Handle(parent context.Context, e telegram.Event) {
 		if os.Getenv("LOG_ERROR_DETAILS") == "true" {
 			slog.Warn("chat turn cause", "error", err.Error())
 		}
-		msg := "Could not complete the request. Check Tentura before repeating an action."
+		l := locale(e.Language)
+		msg := l.tr("The service did not respond as expected. Check Tentura before repeating an action.", "Сервис не ответил как ожидалось. Проверьте результат в Tentura, прежде чем повторять действие.")
 		if errors.Is(err, tentura.ErrUnauthorized) {
-			msg = "Tentura access expired. Review /memory first. To reconnect, use /disconnect (erases local chat and memories), then /connect."
+			msg = l.tr("Tentura access expired. Review /memory first. To reconnect, use /disconnect (erases local chat and memories), then /connect.", "Нужно переподключить Tentura. Сначала проверьте /memory, затем нажмите /disconnect (удалит локальную переписку и память) и /connect.")
 		}
 		notify, stop := context.WithTimeout(parent, 5*time.Second)
 		defer stop()
@@ -175,7 +177,7 @@ func (t *turn) clear() error {
 	if err := t.save(); err != nil {
 		return err
 	}
-	return t.say(fmt.Sprintf("Chat context cleared. Saved facts remaining: %d.", len(t.Memories)))
+	return t.say(fmt.Sprintf(t.tr("Chat context cleared. Saved facts remaining: %d.", "Контекст очищен. Сохранено фактов: %d."), len(t.Memories)))
 }
 
 func (t *turn) forget(s string) error {
@@ -185,7 +187,7 @@ func (t *turn) forget(s string) error {
 	}
 	n, err := strconv.Atoi(s)
 	if err != nil || n < 1 || n > len(t.Memories) {
-		return t.say("Choose a number from /memory or use /forget all.")
+		return t.say(t.tr("Choose a number from /memory or use /forget all.", "Выберите номер из /memory или используйте /forget all."))
 	}
 	t.Memories = append(t.Memories[:n-1], t.Memories[n:]...)
 	return t.clear()
@@ -197,20 +199,20 @@ func (a *App) EnableVoice(download func(context.Context, string) ([]byte, error)
 
 func (t *turn) showHelp() error {
 	if t.transcribe != nil {
-		return t.say(help + "\nVoice notes up to 5 minutes are sent to Cloudflare for transcription.")
+		return t.say(t.tr(help, helpRU) + t.tr("\nVoice notes up to 5 minutes are sent to Cloudflare for transcription.", "\nДля расшифровки голосовые сообщения до 5 минут отправляются в Cloudflare."))
 	}
-	return t.say(help)
+	return t.say(t.tr(help, helpRU))
 }
 
 func (t *turn) voice(v *telegram.Voice) error {
 	if t.transcribe == nil {
-		return t.say("Voice is unavailable. Please send text.")
+		return t.say(t.tr("Voice is unavailable. Please send text.", "Голосовые сообщения недоступны. Пришлите текст."))
 	}
 	if t.Token.Access == "" {
 		return t.start()
 	}
 	if v.Seconds < 0 || v.Seconds > 300 || v.Bytes < 0 || v.Bytes > telegram.MaxMediaBytes {
-		return t.say("Send a voice note up to 5 minutes and 5 MiB.")
+		return t.say(t.tr("Send a voice note up to 5 minutes and 5 MiB.", "Пришлите голосовое сообщение до 5 минут и 5 МиБ."))
 	}
 	return t.question("", v)
 }
@@ -223,7 +225,7 @@ func (t *turn) question(text string, v *telegram.Voice) error {
 		t.Questions = 0
 	}
 	if t.Questions >= 30 {
-		return t.say("Hourly limit reached. Try again later.")
+		return t.say(t.tr("Hourly limit reached. Try again later.", "Достигнут лимит запросов в час. Попробуйте позже."))
 	}
 	t.Questions++
 	t.Pending = nil
@@ -236,16 +238,16 @@ func (t *turn) question(text string, v *telegram.Voice) error {
 		}
 		audio, err := t.downloadVoice(t.ctx, v.FileID)
 		if err != nil {
-			return t.say("Could not read the voice note. Please send Ogg Opus or text.")
+			return t.say(t.tr("Could not read the voice note. Please send Ogg Opus or text.", "Не удалось прочитать запись. Пришлите Ogg Opus или текст."))
 		}
 		text, err = t.transcribe(t.ctx, audio, v.Seconds)
 		if err != nil {
-			return t.say("Could not transcribe the voice note. Please retry or send text.")
+			return t.say(t.tr("Could not transcribe the voice note. Please retry or send text.", "Не удалось расшифровать запись. Попробуйте ещё раз или пришлите текст."))
 		}
 		if len(text) > agent.MaxInputBytes {
-			return t.say("Transcript too long. Please split your voice note.")
+			return t.say(t.tr("Transcript too long. Please split your voice note.", "Слишком длинная запись. Разделите её на части."))
 		}
-		if err = t.say("Transcript: " + text); err != nil {
+		if err = t.say(t.tr("Transcript: ", "Расшифровка: ") + text); err != nil {
 			return err
 		}
 	}
@@ -256,7 +258,7 @@ func (t *turn) respond(text string) error {
 	if err := t.ensureAccess(t.ctx); err != nil {
 		return err
 	}
-	ctx := t.ctx
+	ctx := agent.WithRussian(t.ctx, bool(t.language))
 	if t.Photos != nil && time.Now().Before(t.Photos.Expires) {
 		ctx = agent.WithPhotos(ctx, len(t.Photos.IDs))
 	} else {
@@ -329,7 +331,7 @@ func (a *App) process(ctx context.Context, e telegram.Event) error {
 	if err != nil {
 		return err
 	}
-	t := &turn{App: a, ctx: ctx, user: e.User, version: v}
+	t := &turn{language: locale(e.Language), App: a, ctx: ctx, user: e.User, version: v}
 	if len(b) > 0 {
 		if err = json.Unmarshal(b, &t.state); err != nil {
 			return err
@@ -340,7 +342,7 @@ func (a *App) process(ctx context.Context, e telegram.Event) error {
 
 func (t *turn) listMemories() error {
 	if len(t.Memories) == 0 {
-		return t.say("No saved memories.")
+		return t.say(t.tr("No saved memories.", "Нет сохранённых фактов."))
 	}
 	var out strings.Builder
 	for i, m := range t.Memories {

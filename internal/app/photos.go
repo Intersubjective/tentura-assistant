@@ -32,10 +32,10 @@ func (t *turn) receivePhotos(ids []string, caption string) error {
 		return err
 	}
 	if t.Photos == nil {
-		return t.say("Send 1–10 Telegram photos.")
+		return t.say(t.tr("Send 1–10 Telegram photos.", "Пришлите от 1 до 10 фотографий в Telegram."))
 	}
 	if caption == "" {
-		return t.say(fmt.Sprintf("Received %d photo(s). Which Request should I add them to? You can choose a cover by number. Send instructions within 10 minutes.", len(ids)))
+		return t.say(fmt.Sprintf(t.tr("Received %d photo(s). Which Request should I add them to? You can choose a cover by number. Send instructions within 10 minutes.", "Получено фото: %d. К какому запросу их добавить? Можно выбрать обложку по номеру. Пришлите инструкции в течение 10 минут."), len(ids)))
 	}
 	return t.ask(caption)
 }
@@ -43,14 +43,14 @@ func (t *turn) receivePhotos(ids []string, caption string) error {
 func (t *turn) offerPhotos(p agent.Proposal) error {
 	a := t.Photos
 	if a == nil || !time.Now().Before(a.Expires) || p.Cover < 0 || p.Cover > len(a.IDs) {
-		return t.say("Send your photos again and choose a cover by number.")
+		return t.say(t.tr("Send your photos again and choose a cover by number.", "Пришлите фотографии заново и выберите обложку по номеру."))
 	}
 	title, err := t.photoTarget(p.RequestID, len(a.IDs))
 	if err != nil {
 		return err
 	}
 	if title == "" {
-		return t.say(photoUnavailable)
+		return t.say(t.tr(photoUnavailable, "Проверьте запрос и свободное место в Tentura. Добавлять фотографии можно только в свои запросы, всего до 10 снимков."))
 	}
 	p.Title = title
 	t.Photos = nil
@@ -101,18 +101,18 @@ func hasRoom(raw json.RawMessage, id string, n int) bool {
 	return true
 }
 
-func (p *approval) photoPrompt() (string, string, string) {
-	title, label := "Upload and attach photos to this Request?", "Upload photos"
+func (p *approval) photoPrompt(l language) (string, string, string) {
+	title, label := l.tr("Upload and attach photos to this Request?", "Загрузить и прикрепить фотографии к запросу?"), l.tr("Upload photos", "Загрузить фото")
 	count := len(p.Files)
 	if p.Confirmation != "" {
-		title, label = "Confirm attachment? Tentura says: "+p.Warning, "Confirm attachment"
+		title, label = l.tr("Confirm attachment? Tentura says: "+p.Warning, "Tentura просит ещё раз подтвердить добавление фотографий."), l.tr("Confirm attachment", "Подтвердить добавление")
 		count = len(p.Staged)
 	}
-	cover := "Keep the current cover, or use #1 if there is none."
+	cover := l.tr("Keep the current cover, or use #1 if there is none.", "Оставить текущую обложку или взять первое фото, если её нет.")
 	if p.Proposal.Cover != 0 {
-		cover = fmt.Sprintf("New cover: photo #%d.", p.Proposal.Cover)
+		cover = fmt.Sprintf(l.tr("New cover: photo #%d.", "Новая обложка: фото №%d."), p.Proposal.Cover)
 	}
-	return title, label, fmt.Sprintf("%q (%s)\nAdd %d photo(s) in Telegram order. Keep existing photos. %s", p.Proposal.Title, p.RequestID, count, cover)
+	return title, label, fmt.Sprintf(l.tr("%q (%s)\nAdd %d photo(s) in Telegram order. Keep existing photos. %s", "«%s» (%s)\nДобавить фото: %d, в порядке отправки. Существующие фото останутся. %s"), p.Proposal.Title, p.RequestID, count, cover)
 }
 
 type downloader interface {
@@ -125,7 +125,7 @@ func (t *turn) appendPhotos(p *approval) error {
 		return err
 	}
 	if title == "" || title != p.Proposal.Title {
-		return t.say(photoUnavailable)
+		return t.say(t.tr(photoUnavailable, "Проверьте запрос и свободное место в Tentura. Добавлять фотографии можно только в свои запросы, всего до 10 снимков."))
 	}
 	for i, file := range p.Files {
 		id, err := t.stagePhoto(p.RequestID, file, i+1)
@@ -133,7 +133,7 @@ func (t *turn) appendPhotos(p *approval) error {
 			return err
 		}
 		if id == "" || slices.Contains(p.Staged, id) {
-			return t.say("Upload stopped. No photos attached. Check private uploads and available space in Tentura.")
+			return t.say(t.tr("Upload stopped. No photos attached. Check private uploads and available space in Tentura.", "Загрузка остановлена. Фото не прикреплены. Проверьте личные загрузки и свободное место в Tentura."))
 		}
 		p.Staged = append(p.Staged, id)
 	}
@@ -159,9 +159,9 @@ func (t *turn) attachStaged(p *approval) error {
 		return t.prompt(*p)
 	}
 	if r.Code != "" || r.ID != p.RequestID {
-		return t.say("Attachment not confirmed. Check the Request in Tentura.")
+		return t.say(t.tr("Attachment not confirmed. Check the Request in Tentura.", "Добавление фото не подтверждено. Проверьте запрос в Tentura."))
 	}
-	return t.say(fmt.Sprintf("Added %d photo(s) to %q.", len(p.Staged), p.Proposal.Title))
+	return t.say(fmt.Sprintf(t.tr("Added %d photo(s) to %q.", "Добавлено фото: %d. Запрос «%s»."), len(p.Staged), p.Proposal.Title))
 }
 
 func (t *turn) stagePhoto(request, file string, number int) (string, error) {

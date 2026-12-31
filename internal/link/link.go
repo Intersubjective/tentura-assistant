@@ -10,6 +10,7 @@ import (
 )
 
 type transaction struct {
+	Russian        bool
 	user           int64
 	expires        time.Time
 	verifier, code string
@@ -27,6 +28,14 @@ func random() string {
 }
 
 func (p *Pending) Start(user int64, now time.Time) (state, verifier string) {
+	return p.StartLocalized(user, now, false)
+}
+func (p *Pending) Russian(key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.byKey[key].Russian
+}
+func (p *Pending) StartLocalized(user int64, now time.Time, ru bool) (state, verifier string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.byKey == nil {
@@ -41,7 +50,7 @@ func (p *Pending) Start(user int64, now time.Time) (state, verifier string) {
 		return "", ""
 	}
 	state, verifier = random(), random()
-	p.byKey[state] = transaction{user: user, expires: now.Add(10 * time.Minute), verifier: verifier}
+	p.byKey[state] = transaction{Russian: ru, user: user, expires: now.Add(10 * time.Minute), verifier: verifier}
 	return
 }
 
