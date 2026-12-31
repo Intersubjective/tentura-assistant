@@ -72,14 +72,22 @@ func TestOneShotWriteNoAuthRetry(t *testing.T) {
 	}
 }
 
-func TestNoStagingForDestructiveAppend(t *testing.T) {
-	tr := turn{list: catalog.List{"tentura_request_media_stage": {Kind: "private"}, "tentura_request_media_append": {Kind: "outward"}}}
-	if !tr.photosAllowed() {
-		t.Fatal("safe append")
-	}
+// Append is marked destructive by the server because it can set the cover, and
+// runs only after approval; an unusable stage or append still blocks uploads.
+func TestPhotoStagingGuard(t *testing.T) {
+	tr := turn{list: catalog.List{"tentura_request_media_stage": {Kind: "private"}, "tentura_request_media_append": {Kind: "destructive"}}}
 	tr.list["tentura_request_media_append"].Annotations.Destructive = true
+	if !tr.photosAllowed() {
+		t.Fatal("append with approval refused")
+	}
+	tr.list["tentura_request_media_stage"].Annotations.Destructive = true
 	if tr.photosAllowed() {
-		t.Fatal("would upload before destructive append")
+		t.Fatal("would upload through a destructive stage")
+	}
+	delete(tr.list, "tentura_request_media_append")
+	tr.list["tentura_request_media_stage"].Annotations.Destructive = false
+	if tr.photosAllowed() {
+		t.Fatal("would upload without append")
 	}
 }
 

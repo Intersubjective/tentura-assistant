@@ -20,19 +20,18 @@ type album struct {
 	Expires time.Time
 }
 
-// Check both operations before offering even a private upload. Some servers
-// mark append destructive (it can replace a cover); don't stage orphan files.
+// Check both operations before offering even a private upload, so that no
+// orphan files are staged. The server marks append destructive because it can
+// replace the cover; it is still offered, since it runs only after the user
+// presses the approval button and keeps existing photos.
 func (t *turn) photosAllowed() bool {
 	if t.list == nil {
 		return true
 	}
-	for _, name := range []string{"tentura_request_media_stage", "tentura_request_media_append"} {
-		op := t.list[name]
-		if op == nil || op.Annotations.ReadOnly || op.Annotations.Destructive || (op.Kind != "private" && op.Kind != "outward") {
-			return false
-		}
-	}
-	return true
+	stage, add := t.list["tentura_request_media_stage"], t.list["tentura_request_media_append"]
+	return stage != nil && !stage.Annotations.ReadOnly && !stage.Annotations.Destructive &&
+		(stage.Kind == "private" || stage.Kind == "outward") &&
+		add != nil && !add.Annotations.ReadOnly
 }
 
 func (t *turn) receivePhotos(ids []string, caption string) error {
