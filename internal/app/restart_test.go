@@ -29,14 +29,20 @@ func TestApprovalSurvivesRestartWithoutCrossingAccounts(t *testing.T) {
 			t.Error("bad request")
 			return
 		}
-		text := in.Messages[1].Content
+		var envelope struct {
+			Memories []string `json:"untrusted_memories"`
+			Input    string   `json:"input"`
+		}
+		if json.Unmarshal([]byte(in.Messages[1].Content), &envelope) != nil {
+			t.Error("bad envelope")
+		}
 		w.Header().Set("Content-Type", "application/json")
-		if strings.Contains(text, "please remember") {
+		if strings.Contains(envelope.Input, "please remember") {
 			fmt.Fprint(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":"remember","arguments":"{\"content\":\"Portugal\"}"}}]}}]}`)
 			return
 		}
 		reply := "unknown"
-		if strings.Contains(text, "Portugal") {
+		if strings.Contains(strings.Join(envelope.Memories, " "), "Portugal") {
 			reply = "Portugal"
 		}
 		fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":%q}}]}`, reply)
@@ -87,6 +93,12 @@ func TestPhotoApprovalResumesAfterRestartWithNoMediaInModel(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(r.Body)
 		text := string(raw)
+		// After an approval the model is asked once whether the task needs more.
+		if strings.Contains(text, "[Application note, not a user message]") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"DONE"}}]}`)
+			return
+		}
 		if err != nil || !strings.Contains(text, "2 photos") || !strings.Contains(text, "my garden") || strings.Contains(text, "picA") || strings.Contains(text, "picB") || strings.Contains(text, "cGljQQ==") {
 			t.Error("wrong model input")
 		}
@@ -112,19 +124,13 @@ func TestPhotoApprovalResumesAfterRestartWithNoMediaInModel(t *testing.T) {
 	db.Close()
 	a, db = start()
 	f.send(a, 1, "Add to my garden Request and use #1 as cover")
-	first := f.button(t)
-	db.Close()
-	a, db = start()
-	f.send(a, 1, first)
-	second := f.button(t)
+	approve := f.button(t)
 	db.Close()
 	a, db = start()
 	defer db.Close()
-	f.send(a, 1, second)
-	if f.staged != 2 || f.attempts != 0 {
-		t.Fatal("expected two separate uploads before append")
-	}
-	f.send(a, 1, f.button(t))
+	// One button covers both uploads and the append.
+	f.send(a, 1, approve)
+	// This fake's challenge is not a plain restatement, so it is shown.
 	f.send(a, 1, f.button(t))
 	if f.staged != 2 || f.attempts != 2 || !strings.Contains(f.text, "Added") {
 		t.Fatal(f.text)
