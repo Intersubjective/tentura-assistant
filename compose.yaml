@@ -18,6 +18,7 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:?set LLM_BASE_URL}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      LOG_ERROR_DETAILS: ${LOG_ERROR_DETAILS:-false}
     depends_on:
       db:
         condition: service_healthy
