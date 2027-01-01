@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Do not pass Telegram, deployment or database settings to the runner.
-file=${TESTER_ENV:-/home/vader/MY_SRC/tentura-assistant/.local/dev.env}
+file=${TESTER_ENV:-.local/dev.env}
 for key in LLM_MODEL LLM_BASE_URL LLM_API_KEY STATE_KEY; do
  value=$(sed -n "s/^${key}=//p" "$file" | tail -1)
  value=${value%$'\r'}; value=${value#\"}; value=${value%\"}; value=${value#\'}; value=${value%\'}
